@@ -1,0 +1,7 @@
+VENYX MODDED — CLOSED-SOURCE DISTRIBUTION
+
+Copyright (c) Venyx Modded Project. All rights reserved.
+
+The protected source.lua is provided for use through its documented API. You may host and execute the unmodified protected distribution for personal use and share the accompanying Example and README. You may not claim authorship of the implementation, publish a deobfuscated or modified redistribution of the protected implementation, or sell copies without written permission from the project owner.
+
+No warranty is provided. Executor compatibility varies. Obfuscation is a deterrent only and does not guarantee secrecy of code delivered to the client.
