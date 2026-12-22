@@ -139,7 +139,7 @@ local THEME_PRESETS = {
 
 -- [OPT:UX] Lightweight extensible named icon registry (supports numeric IDs, rbxassetid, or custom URLs).
 local NAMED_ICONS = {
-    home = "rbxassetid://5012534273",
+    home = nil, -- Avoid solid white 9-slice panel; pass a real icon ID if desired
     settings = "rbxassetid://5012544693",
     combat = "rbxassetid://5012544693",
     info = "rbxassetid://5012544693",
@@ -1416,8 +1416,9 @@ function UI:addPage(titleOrOptions, icon)
         local subPage = self.library:addPage(subOpts)
         subPage._parentPage = self
         subPage.button.LayoutOrder = (self.button.LayoutOrder or 1)
-        subPage.titleLabel.Position = UDim2.new(0, 20, 0.5, 0)
-        subPage.titleLabel.Size = UDim2.new(1, -26, 1, 0)
+        local leftPad = subPage.iconImage and subPage.iconImage.Visible and 34 or 18
+        subPage.titleLabel.Position = UDim2.new(0, leftPad, 0.5, 0)
+        subPage.titleLabel.Size = UDim2.new(1, -(leftPad + 6), 1, 0)
         subPage.titleLabel.TextSize = 11
         subPage.button.Size = UDim2.new(1, 0, 0, 22)
         subPage.button.Visible = self._subExpanded
@@ -4412,8 +4413,23 @@ end
 function UI:CloseSettings()
     if not self._settingsOverlayOpen then return false end
     self._settingsOverlayOpen = false
+    self._settingsAnimToken = (self._settingsAnimToken or 0) + 1
+    local tok = self._settingsAnimToken
+    if self._settingsIcon then
+        tween(self._settingsIcon, 0.22, {
+            Rotation = 0,
+            ImageColor3 = self.Theme.TextColor,
+        })
+    end
     if self._settingsOverlayContainer then
-        self._settingsOverlayContainer.Visible = false
+        tween(self._settingsOverlayContainer, 0.16, {
+            Position = UDim2.new(0, 134, 0, 70),
+        })
+        task.delay(0.16, function()
+            if tok == self._settingsAnimToken and not self._settingsOverlayOpen and self._settingsOverlayContainer then
+                self._settingsOverlayContainer.Visible = false
+            end
+        end)
     end
     if self.focusedPage and self.focusedPage.container then
         self.focusedPage.container.Visible = true
@@ -4546,7 +4562,18 @@ function UI:OpenSettings()
         self.focusedPage.container.Visible = false
     end
     self._settingsOverlayOpen = true
+    self._settingsAnimToken = (self._settingsAnimToken or 0) + 1
+    if self._settingsIcon then
+        tween(self._settingsIcon, 0.25, {
+            Rotation = 90,
+            ImageColor3 = self.Theme.ModernAccent,
+        })
+    end
+    self._settingsOverlayContainer.Position = UDim2.new(0, 134, 0, 72)
     self._settingsOverlayContainer.Visible = true
+    tween(self._settingsOverlayContainer, 0.2, {
+        Position = UDim2.new(0, 134, 0, 56),
+    })
     return self._settingsOverlayPage
 end
 
@@ -5466,6 +5493,7 @@ function Venyx.new(options)
         ZIndex = 10,
     })
     self:_bindTheme(settingsIcon, "ImageColor3", "TextColor")
+    self._settingsIcon = settingsIcon
     local minBtn = makeTopBtn("MinimiseBtn", "–", -60, 13)
     local maxBtn = makeTopBtn("MaximiseBtn", "□", -34, 11)
     local closeBtn = makeTopBtn("CloseBtn", "×", -8, 14)
