@@ -1280,8 +1280,7 @@ function UI:addPage(titleOrOptions, icon)
         pageIcon = self._assetSettings.PageIcons[title]
     end
 
-    -- [OPT:SCALE] Supports Lazy Build per Tab via options.builder (defers Instance creation until first open).
-    local lazyBuilder = type(options.builder) == "function" and options.builder or nil
+    local pageBuilder = type(options.builder) == "function" and options.builder or nil
     local page = setmetatable({
         library = self,
         title = title,
@@ -1289,8 +1288,8 @@ function UI:addPage(titleOrOptions, icon)
         _explicitIcon = explicitIcon,
         sections = {},
         _destroyed = false,
-        _lazyBuilder = lazyBuilder,
-        _built = lazyBuilder == nil,
+        _lazyBuilder = nil,
+        _built = true,
     }, Page)
 
     local nav = create("TextButton", self._nav, {
@@ -1375,30 +1374,22 @@ function UI:addPage(titleOrOptions, icon)
     self:_connect(list:GetPropertyChangedSignal("AbsoluteContentSize"), function()
         page:Resize()
     end)
-    -- [OPT:SCALE] Public API to attach or trigger a lazy tab builder.
+    -- Build immediately (lazy/chunked deferring removed per request).
     function page:setLazyBuilder(fn)
-        if type(fn) == "function" and not self._built then
-            self._lazyBuilder = fn
+        if type(fn) == "function" then
+            self.library:BeginBatch()
+            safeCall(fn, self)
+            self.library:EndBatch()
         end
         return self
     end
+    function page:_buildLazy() return false end
+    function page:BuildNow() return false end
 
-    function page:_buildLazy()
-        if self._built or type(self._lazyBuilder) ~= "function" then
-            return false
-        end
-        self._built = true
-        local fn = self._lazyBuilder
-        self._lazyBuilder = nil
-        local lib = self.library
-        lib:BeginBatch()
-        safeCall(fn, self)
-        lib:EndBatch()
-        return true
-    end
-
-    function page:BuildNow()
-        return self:_buildLazy()
+    if pageBuilder then
+        self:BeginBatch()
+        safeCall(pageBuilder, page)
+        self:EndBatch()
     end
 
     -- [OPT:UX][OPT:SCALE] Add an indented collapsible Sub-Tab under this parent tab in the sidebar.
@@ -1550,11 +1541,6 @@ function UI:SelectPage(pageOrTitle)
             return false
         end
         previous.container.Visible = false
-    end
-
-    -- [OPT:SCALE] Build lazy tab only on first visit, batched for a single layout pass.
-    if not selected._built and selected._lazyBuilder then
-        selected:_buildLazy()
     end
 
     selected.container.Visible = true
@@ -4260,29 +4246,20 @@ function UI:SetAutoSleep(enabled)
     return self._autoSleep
 end
 
--- [OPT:SCALE][OPT:CPU] Chunked Build: executes builder tasks within a per-frame ms budget (default 5ms).
-function UI:BuildChunked(tasks, budgetMs, onDone)
+-- Chunked build removed; runs tasks synchronously inside BeginBatch/EndBatch.
+function UI:BuildChunked(tasks, _budgetMs, onDone)
     if type(tasks) ~= "table" then return false end
-    local budgetSec = (tonumber(budgetMs) or 5) / 1000
-    task.spawn(function()
-        self:BeginBatch()
-        local frameStart = os.clock()
-        for i = 1, #tasks do
-            if self._destroyed then break end
-            local fn = tasks[i]
-            if type(fn) == "function" then
-                safeCall(fn, i)
-            end
-            if (os.clock() - frameStart) >= budgetSec then
-                RunService.Heartbeat:Wait()
-                frameStart = os.clock()
-            end
+    self:BeginBatch()
+    for i = 1, #tasks do
+        if self._destroyed then break end
+        if type(tasks[i]) == "function" then
+            safeCall(tasks[i], i)
         end
-        self:EndBatch()
-        if not self._destroyed and type(onDone) == "function" then
-            safeCall(onDone)
-        end
-    end)
+    end
+    self:EndBatch()
+    if not self._destroyed and type(onDone) == "function" then
+        safeCall(onDone)
+    end
     return true
 end
 
@@ -4485,12 +4462,12 @@ function UI:OpenSettings()
         local headerSec = overlayPage:addSection({ title = "Client Settings (Overlay)", collapsible = false })
         headerSec:addButton("← Back to Current Tab", function() self:CloseSettings() end)
 
-        local perfSec = overlayPage:addSection({ title = "Performance, Lazy & Chunk", collapsible = true })
+        local perfSec = overlayPage:addSection({ title = "Performance", collapsible = true })
         perfSec:addToggle("Low GPU Mode (Hide Glow)", self._lowGpu == true, function(s) self:SetLowGpu(s) end)
         perfSec:addToggle("Reduced Motion (Snap Tweens)", self._reducedMotion == true, function(s) self:SetReducedMotion(s) end)
         perfSec:addToggle("Auto Sleep When Hidden", self._autoSleep == true, function(s) self:SetAutoSleep(s) end)
         perfSec:addToggle("Mobile Support", self._mobileEnabled == true, function(s) self:EnableMobileSupport(s) end)
-        perfSec:addButton("Show Perf Stats (Lazy/Cache/Conns)", function()
+        perfSec:addButton("Show Perf Stats", function()
             local st = self:GetPerfStats()
             self:Toast({
                 title = "Perf Stats",
