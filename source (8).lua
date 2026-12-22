@@ -68,6 +68,7 @@ local TextService = game:GetService("TextService")
 local HttpService = game:GetService("HttpService")
 local Workspace = game:GetService("Workspace")
 local RunService = game:GetService("RunService")
+local StatsService = game:GetService("Stats")
 
 local UI = {}
 UI.__index = UI
@@ -835,6 +836,112 @@ local function makeHandle(section, title, root, valueType)
         return self
     end
 
+
+    -- [OPT:UX][OPT:SCALE] Expandable inline Gear sub-settings attached to ANY control row
+    -- (e.g., toggle:AddGear(function(sub) sub:addToggle(...); sub:addDropdown(...) end)).
+    -- Lazy-built on first click so unused controls pay ZERO Instance/RAM cost.
+    function handle:AddGear(builderFn)
+        if type(builderFn) ~= "function" or not self.Instance then return self end
+        if self._gearBtn then return self end
+
+        local rightPad = (self._type == "Boolean") and -58 or -118
+        if self._type == "Button" then rightPad = -10 end
+        local gearBtn = create("ImageButton", self.Instance, {
+            Name = "ExpandGear",
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, rightPad, 0.5, 0),
+            Size = UDim2.new(0, 18, 0, 18),
+            BackgroundColor3 = ui.Theme.LightContrast,
+            BackgroundTransparency = 0.45,
+            BorderSizePixel = 0,
+            AutoButtonColor = false,
+            Image = "",
+            ZIndex = 6,
+        })
+        create("UICorner", gearBtn, { CornerRadius = UDim.new(0, 4) })
+        ui:_bindTheme(gearBtn, "BackgroundColor3", "LightContrast")
+        local gIcon = create("ImageLabel", gearBtn, {
+            Name = "Icon",
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(0.5, 0.5),
+            Size = UDim2.new(0, 11, 0, 11),
+            BackgroundTransparency = 1,
+            Image = resolveNamedIcon("settings"),
+            ImageColor3 = ui.Theme.TextColor,
+            ScaleType = Enum.ScaleType.Fit,
+            ZIndex = 7,
+        })
+        ui:_bindTheme(gIcon, "ImageColor3", "TextColor")
+
+        local subOpen = false
+        local subFrame = nil
+        local subBuilt = false
+        self._gearBtn = gearBtn
+
+        self:_track(gearBtn.Activated:Connect(function()
+            subOpen = not subOpen
+            if subOpen and not subBuilt then
+                subBuilt = true
+                subFrame = create("Frame", section.container, {
+                    Name = (self.Instance.Name or "Control") .. "_GearDrawer",
+                    BackgroundColor3 = ui.Theme.Accent,
+                    BackgroundTransparency = 0.35,
+                    BorderSizePixel = 0,
+                    Size = UDim2.new(1, -12, 0, 0),
+                    AutomaticSize = Enum.AutomaticSize.Y,
+                    LayoutOrder = (self.Instance.LayoutOrder or 1),
+                    Visible = true,
+                    ZIndex = 3,
+                })
+                create("UICorner", subFrame, { CornerRadius = UDim.new(0, 4) })
+                create("UIStroke", subFrame, {
+                    Color = ui.Theme.ModernAccent,
+                    Thickness = 1,
+                    Transparency = 0.65,
+                })
+                create("UIPadding", subFrame, {
+                    PaddingTop = UDim.new(0, 4),
+                    PaddingBottom = UDim.new(0, 4),
+                    PaddingLeft = UDim.new(0, 8),
+                    PaddingRight = UDim.new(0, 6),
+                })
+                local subLayout = create("UIListLayout", subFrame, {
+                    SortOrder = Enum.SortOrder.LayoutOrder,
+                    Padding = UDim.new(0, 4),
+                })
+                ui:_bindTheme(subFrame, "BackgroundColor3", "Accent")
+
+                -- Lightweight Section proxy that parents child controls inside the drawer
+                local subSection = setmetatable({
+                    page = section.page,
+                    title = tostring(title) .. " Settings",
+                    container = subFrame,
+                    layout = subLayout,
+                    outer = subFrame,
+                    modules = {},
+                    _handles = {},
+                    _destroyed = false,
+                    _isGearDrawer = true,
+                }, Section)
+                function subSection:Resize()
+                    section:Resize(true)
+                end
+
+                self._gearDrawer = subFrame
+                self._gearSection = subSection
+                safeCall(builderFn, subSection)
+            end
+            if subFrame then
+                subFrame.Visible = subOpen
+                subFrame.LayoutOrder = (self.Instance.LayoutOrder or 1)
+            end
+            gIcon.ImageColor3 = subOpen and ui.Theme.ModernAccent or ui.Theme.TextColor
+            section:Resize(true)
+        end))
+        return self
+    end
+    handle.addGear = handle.AddGear
+
     function handle:Update(options)
         options = options or {}
         if options.title and self._setTitle then
@@ -1240,8 +1347,8 @@ function UI:addPage(titleOrOptions, icon)
         Active = true,
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        Position = UDim2.new(0, 134, 0, 46),
-        Size = UDim2.new(1, -142, 1, -56),
+        Position = UDim2.new(0, 134, 0, 56),
+        Size = UDim2.new(1, -142, 1, -66),
         CanvasSize = UDim2.new(0, 0, 0, 0),
         ScrollBarThickness = 3,
         ScrollBarImageColor3 = self.Theme.DarkContrast,
@@ -1292,6 +1399,90 @@ function UI:addPage(titleOrOptions, icon)
 
     function page:BuildNow()
         return self:_buildLazy()
+    end
+
+    -- [OPT:UX][OPT:SCALE] Add an indented collapsible Sub-Tab under this parent tab in the sidebar.
+    function page:addSubTab(subTitleOrOptions, subIcon)
+        local subTitle, subOpts = normalizeTitle(subTitleOrOptions, "Sub Tab")
+        if type(subTitleOrOptions) ~= "table" then
+            subOpts.icon = subIcon
+        end
+        self._subTabs = self._subTabs or {}
+        if self._subExpanded == nil then
+            self._subExpanded = true
+        end
+        subOpts.title = "↳ " .. subTitle
+        subOpts.icon = subOpts.icon
+        local subPage = self.library:addPage(subOpts)
+        subPage._parentPage = self
+        subPage.button.LayoutOrder = (self.button.LayoutOrder or 1)
+        subPage.titleLabel.Position = UDim2.new(0, 20, 0.5, 0)
+        subPage.titleLabel.Size = UDim2.new(1, -26, 1, 0)
+        subPage.titleLabel.TextSize = 11
+        subPage.button.Size = UDim2.new(1, 0, 0, 22)
+        subPage.button.Visible = self._subExpanded
+
+        -- Compact child toggle chevron on parent tab button (created once)
+        if not self._subChevron then
+            local chev = makeText(self.button, "▾", 10, self.library.Theme.TextColor, Enum.Font.GothamBold, Enum.TextXAlignment.Right)
+            chev.Name = "SubChevron"
+            chev.AnchorPoint = Vector2.new(1, 0.5)
+            chev.Position = UDim2.new(1, -8, 0.5, 0)
+            chev.Size = UDim2.new(0, 14, 0, 14)
+            chev.ZIndex = 6
+            self.library:_bindTheme(chev, "TextColor3", "TextColor")
+            self._subChevron = chev
+
+            local chevBtn = create("TextButton", self.button, {
+                Name = "SubChevronHitbox",
+                AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.new(1, -2, 0.5, 0),
+                Size = UDim2.new(0, 22, 1, 0),
+                BackgroundTransparency = 1,
+                Text = "",
+                AutoButtonColor = false,
+                ZIndex = 7,
+            })
+            self.library:_connect(chevBtn.Activated, function()
+                self:ToggleSubTabs()
+            end)
+        end
+
+        table.insert(self._subTabs, subPage)
+        -- Re-pack LayoutOrder cleanly so sub-tabs always stay directly beneath their parent tab
+        local order = 0
+        for _, p in ipairs(self.library.pages) do
+            if not p._parentPage then
+                order += 1
+                p.button.LayoutOrder = order
+                if p._subTabs then
+                    for _, sp in ipairs(p._subTabs) do
+                        order += 1
+                        sp.button.LayoutOrder = order
+                    end
+                end
+            end
+        end
+        return subPage
+    end
+    page.addSubPage = page.addSubTab
+
+    function page:ToggleSubTabs(forceState)
+        if not self._subTabs then return false end
+        if forceState ~= nil then
+            self._subExpanded = forceState == true
+        else
+            self._subExpanded = not self._subExpanded
+        end
+        if self._subChevron then
+            self._subChevron.Text = self._subExpanded and "▾" or "▸"
+        end
+        for _, sp in ipairs(self._subTabs) do
+            if sp.button then
+                sp.button.Visible = self._subExpanded
+            end
+        end
+        return self._subExpanded
     end
 
     if #self.pages == 1 then
@@ -3595,7 +3786,7 @@ function UI:toggle(visible)
             Position = self._collapsedPosition or self._expandedPosition,
         })
         task.wait(0.2)
-        tween(self._topbar, 0.2, { Size = UDim2.new(1, 0, 0, 38) })
+        tween(self._topbar, 0.2, { Size = UDim2.new(1, 0, 0, 48) })
         self._collapsedPosition = nil
     else
         self._collapsedPosition = self._main.Position
@@ -4013,6 +4204,10 @@ function UI:Destroy()
     table.clear(self._state)
     table.clear(self._stateListeners)
     table.clear(self._pendingConfig)
+    if self._statusBarConn then
+        pcall(function() self._statusBarConn:Disconnect() end)
+        self._statusBarConn = nil
+    end
     if self._teardownConn then
         pcall(function() self._teardownConn:Disconnect() end)
         self._teardownConn = nil
@@ -4173,7 +4368,7 @@ function UI:ToggleMinimise()
         if self._maxBtn then self._maxBtn.Text = "□" end
         self._preMinSize = self._main.Size
         self._main.ClipsDescendants = true
-        tween(self._main, 0.2, { Size = UDim2.new(0, self._main.Size.X.Offset, 0, 38) })
+        tween(self._main, 0.2, { Size = UDim2.new(0, self._main.Size.X.Offset, 0, 48) })
     else
         self._main.ClipsDescendants = false
         tween(self._main, 0.2, { Size = self._preMinSize or UDim2.new(0, 511, 0, 428) })
@@ -4240,8 +4435,8 @@ function UI:OpenSettings()
             Active = true,
             BackgroundTransparency = 1,
             BorderSizePixel = 0,
-            Position = UDim2.new(0, 134, 0, 46),
-            Size = UDim2.new(1, -142, 1, -56),
+            Position = UDim2.new(0, 134, 0, 56),
+            Size = UDim2.new(1, -142, 1, -66),
             CanvasSize = UDim2.new(0, 0, 0, 0),
             ScrollBarThickness = 3,
             ScrollBarImageColor3 = self.Theme.DarkContrast,
@@ -4295,6 +4490,9 @@ function UI:OpenSettings()
         end)
         themeSec:addButton("Minimise / Restore TopBar", function() self:ToggleMinimise() end)
         themeSec:addButton("Maximise / Restore Window", function() self:ToggleMaximise() end)
+        themeSec:addToggle("Status Bar (FPS / Ping / Time)", self._statusBarEnabled == true, function(s)
+            self:SetStatusBar(s)
+        end)
 
         local cfgSec = overlayPage:addSection({ title = "Config Profiles", collapsible = true })
         local activeCfg = self._configFileName or "VenyxConfig"
@@ -4352,26 +4550,76 @@ function UI:OpenSettings()
     return self._settingsOverlayPage
 end
 
--- [OPT:GC] Zero-GC live search filter across sections & controls inside the currently active page.
+-- [OPT:GC][OPT:UX] Smart multi-word search across ALL pages, sections, controls, and sidebar tabs.
+-- Auto-switches to the first matching page if the current page has 0 hits.
 function UI:FilterCurrentPage(query)
-    local q = tostring(query or ""):lower()
-    local page = self._settingsOverlayOpen and self._settingsOverlayPage or self.focusedPage
-    if not page or not page.sections then return end
-    for _, sec in ipairs(page.sections) do
-        if not sec._destroyed and sec.outer then
-            local secMatch = (q == "") or tostring(sec.title or ""):lower():find(q, 1, true) ~= nil
-            local anyVisible = false
-            for _, h in ipairs(sec._handles or {}) do
-                if h and h.Instance then
-                    local hTitle = tostring(h.Options and h.Options.title or h.Instance.Name or ""):lower()
-                    local match = (q == "") or secMatch or (hTitle:find(q, 1, true) ~= nil)
-                    h.Instance.Visible = match and not sec._collapsed
-                    if match then anyVisible = true end
+    local raw = tostring(query or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    local tokens = {}
+    if raw ~= "" then
+        for tok in raw:gmatch("%S+") do
+            tokens[#tokens + 1] = tok
+        end
+    end
+    local function matchesAll(haystack)
+        if #tokens == 0 then return true end
+        for i = 1, #tokens do
+            if not haystack:find(tokens[i], 1, true) then
+                return false
+            end
+        end
+        return true
+    end
+
+    local activePage = self._settingsOverlayOpen and self._settingsOverlayPage or self.focusedPage
+    local activeHits = 0
+    local firstMatchingPage = nil
+
+    -- Search across all built pages + filter sidebar visibility
+    local candidates = self._settingsOverlayOpen and { self._settingsOverlayPage } or self.pages
+    for _, page in ipairs(candidates) do
+        local pageTitle = tostring(page.title or ""):lower()
+        local pageHit = matchesAll(pageTitle)
+        local controlHits = 0
+        for _, sec in ipairs(page.sections or {}) do
+            if not sec._destroyed and sec.outer then
+                local secTitle = tostring(sec.title or ""):lower()
+                local secMatch = matchesAll(pageTitle .. " " .. secTitle)
+                local anyVisible = false
+                for _, h in ipairs(sec._handles or {}) do
+                    if h and h.Instance then
+                        local hTitle = tostring(h.Options and h.Options.title or h.Instance.Name or ""):lower()
+                        local match = (#tokens == 0) or secMatch or matchesAll(hTitle)
+                        h.Instance.Visible = match and not sec._collapsed
+                        if match then
+                            anyVisible = true
+                            controlHits += 1
+                        end
+                    end
+                end
+                sec.outer.Visible = (#tokens == 0) or secMatch or anyVisible
+                sec:Resize(true)
+            end
+        end
+        if page == activePage then activeHits = controlHits + (pageHit and 1 or 0) end
+        local totalPageMatch = (#tokens == 0) or pageHit or (controlHits > 0)
+        if totalPageMatch and not firstMatchingPage then
+            firstMatchingPage = page
+        end
+        if page.button and not self._settingsOverlayOpen then
+            if #tokens == 0 then
+                page.button.Visible = not page._parentPage or (page._parentPage._subExpanded ~= false)
+            else
+                page.button.Visible = totalPageMatch
+                if totalPageMatch and page._parentPage and page._parentPage.button then
+                    page._parentPage.button.Visible = true
                 end
             end
-            sec.outer.Visible = (q == "") or secMatch or anyVisible
-            sec:Resize(true)
         end
+    end
+
+    -- Auto-jump to first matching page when current tab has 0 hits
+    if not self._settingsOverlayOpen and #tokens > 0 and activeHits == 0 and firstMatchingPage and firstMatchingPage ~= activePage then
+        self:SelectPage(firstMatchingPage)
     end
 end
 
@@ -4741,6 +4989,165 @@ function UI:ResetDefaults()
     return true, count
 end
 
+
+-- [OPT:UX][OPT:CPU] Compact draggable FPS / Ping / Time floating status pill.
+-- Updates text only once per 0.5s; disconnects Heartbeat immediately when hidden or destroyed.
+function UI:SetStatusBar(enabled)
+    if self._destroyed or not self._gui then return false end
+    self._statusBarEnabled = enabled == true
+    if not self._statusBarEnabled then
+        if self._statusBarConn then
+            pcall(function() self._statusBarConn:Disconnect() end)
+            self._connections[self._statusBarConn] = nil
+            self._statusBarConn = nil
+        end
+        if self._statusBar and self._statusBar.Parent then
+            self._statusBar.Visible = false
+        end
+        return false
+    end
+
+    if not self._statusBar then
+        local pill = create("Frame", self._gui, {
+            Name = "VenyxStatusBar",
+            AnchorPoint = Vector2.new(0.5, 0),
+            Position = UDim2.new(0.5, 0, 0, 10),
+            AutomaticSize = Enum.AutomaticSize.X,
+            Size = UDim2.new(0, 0, 0, 26),
+            BackgroundColor3 = self.Theme.DarkContrast,
+            BackgroundTransparency = 0.08,
+            BorderSizePixel = 0,
+            ZIndex = 90,
+        })
+        create("UICorner", pill, { CornerRadius = UDim.new(1, 0) })
+        local stroke = create("UIStroke", pill, {
+            Color = self.Theme.LightContrast,
+            Thickness = 1,
+            Transparency = 0.3,
+        })
+        self:_bindTheme(pill, "BackgroundColor3", "DarkContrast")
+        self:_bindTheme(stroke, "Color", "LightContrast")
+
+        create("UIPadding", pill, {
+            PaddingLeft = UDim.new(0, 12),
+            PaddingRight = UDim.new(0, 12),
+        })
+        create("UIListLayout", pill, {
+            FillDirection = Enum.FillDirection.Horizontal,
+            VerticalAlignment = Enum.VerticalAlignment.Center,
+            HorizontalAlignment = Enum.HorizontalAlignment.Center,
+            Padding = UDim.new(0, 8),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+        })
+
+        local function makeDivider(order)
+            local div = create("Frame", pill, {
+                Size = UDim2.new(0, 1, 0, 12),
+                BackgroundColor3 = self.Theme.LightContrast,
+                BorderSizePixel = 0,
+                LayoutOrder = order,
+                ZIndex = 91,
+            })
+            self:_bindTheme(div, "BackgroundColor3", "LightContrast")
+            return div
+        end
+
+        local function makeStatLabel(text, color, order, font)
+            local lbl = create("TextLabel", pill, {
+                AutomaticSize = Enum.AutomaticSize.X,
+                Size = UDim2.new(0, 0, 1, 0),
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                Font = font or Enum.Font.GothamSemibold,
+                Text = text,
+                TextColor3 = color or self.Theme.TextColor,
+                TextSize = 11,
+                LayoutOrder = order,
+                ZIndex = 91,
+            })
+            return lbl
+        end
+
+        local brandName = tostring(self._statusBarName or (self._titleLabel and self._titleLabel.Text) or "Venyx")
+        if #brandName > 16 then brandName = brandName:sub(1, 16) end
+        local nameLbl = makeStatLabel(brandName, self.Theme.TextColor, 1, Enum.Font.GothamBold)
+        self:_bindTheme(nameLbl, "TextColor3", "TextColor")
+        makeDivider(2)
+        local fpsLbl = makeStatLabel("-- FPS", Color3.fromRGB(72, 224, 128), 3)
+        makeDivider(4)
+        local pingLbl = makeStatLabel("-- ms", Color3.fromRGB(72, 224, 128), 5)
+        makeDivider(6)
+        local timeLbl = makeStatLabel(os.date("%H:%M:%S"), self.Theme.TextColor, 7, Enum.Font.Gotham)
+        self:_bindTheme(timeLbl, "TextColor3", "TextColor")
+
+        -- Draggable status pill (lazy InputChanged/InputEnded only while dragging? lightweight direct drag)
+        local dragBtn = false
+        local dStart, sPos
+        self:_connect(pill.InputBegan, function(inp)
+            if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+                dragBtn = true
+                dStart = inp.Position
+                sPos = pill.Position
+            end
+        end)
+        self:_connect(UserInputService.InputChanged, function(inp)
+            if not dragBtn then return end
+            if inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch then
+                local delta = inp.Position - dStart
+                pill.Position = UDim2.new(sPos.X.Scale, sPos.X.Offset + delta.X, sPos.Y.Scale, sPos.Y.Offset + delta.Y)
+            end
+        end)
+        self:_connect(UserInputService.InputEnded, function(inp)
+            if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+                dragBtn = false
+            end
+        end)
+
+        self._statusBar = pill
+        self._statusFpsLbl = fpsLbl
+        self._statusPingLbl = pingLbl
+        self._statusTimeLbl = timeLbl
+    end
+
+    self._statusBar.Visible = true
+    if not self._statusBarConn then
+        local frames = 0
+        local lastTick = os.clock()
+        self._statusBarConn = self:_connect(RunService.Heartbeat, function()
+            if self._destroyed or not self._statusBarEnabled then return end
+            frames += 1
+            local now = os.clock()
+            local elapsed = now - lastTick
+            if elapsed >= 0.5 then
+                local fps = math.floor((frames / elapsed) + 0.5)
+                frames = 0
+                lastTick = now
+                if self._statusFpsLbl then
+                    self._statusFpsLbl.Text = tostring(fps) .. " FPS"
+                    self._statusFpsLbl.TextColor3 = fps >= 50 and Color3.fromRGB(72, 224, 128)
+                        or fps >= 30 and Color3.fromRGB(245, 200, 72)
+                        or Color3.fromRGB(240, 86, 86)
+                end
+                if self._statusPingLbl then
+                    local ok, rawPing = pcall(function()
+                        local item = StatsService.Network.ServerStatsItem["Data Ping"]
+                        return item and item:GetValue() or 0
+                    end)
+                    local ping = ok and math.floor((tonumber(rawPing) or 0) + 0.5) or 0
+                    self._statusPingLbl.Text = tostring(ping) .. " ms"
+                    self._statusPingLbl.TextColor3 = ping < 80 and Color3.fromRGB(72, 224, 128)
+                        or ping <= 160 and Color3.fromRGB(245, 200, 72)
+                        or Color3.fromRGB(240, 86, 86)
+                end
+                if self._statusTimeLbl then
+                    self._statusTimeLbl.Text = os.date("%H:%M:%S")
+                end
+            end
+        end)
+    end
+    return true
+end
+
 function UI:GetPerfStats()
     local connCount, themeCount, controlCount, keyMapKeys, tweenCount, dirtySections = 0, 0, 0, 0, 0, 0
     for _ in pairs(self._connections) do connCount += 1 end
@@ -4902,8 +5309,8 @@ function Venyx.new(options)
         Name = "Pages",
         BackgroundTransparency = 1,
         ClipsDescendants = true,
-        Position = UDim2.new(0, 0, 0, 38),
-        Size = UDim2.new(0, 126, 1, -38),
+        Position = UDim2.new(0, 0, 0, 48),
+        Size = UDim2.new(0, 126, 1, -48),
         ZIndex = 3,
         Image = CLASSIC_ASSETS.Pages,
         ImageColor3 = self.Theme.DarkContrast,
@@ -4971,7 +5378,7 @@ function Venyx.new(options)
         Name = "TopBar",
         BackgroundTransparency = 1,
         ClipsDescendants = true,
-        Size = UDim2.new(1, 0, 0, 38),
+        Size = UDim2.new(1, 0, 0, 48),
         ZIndex = 5,
         Image = CLASSIC_ASSETS.TopBar,
         ImageColor3 = self.Theme.Accent,
@@ -4986,8 +5393,8 @@ function Venyx.new(options)
     titleLabel.Size = UDim2.new(1, -24, 1, 0)
     titleLabel.ZIndex = 7
     self:_bindTheme(titleLabel, "TextColor3", "TextColor")
-    titleLabel.Position = UDim2.new(0, 12, 0, 3)
-    titleLabel.Size = UDim2.new(1, -130, 0, 18)
+    titleLabel.Position = UDim2.new(0, 12, 0, 6)
+    titleLabel.Size = UDim2.new(1, -130, 0, 20)
     titleLabel.TextTruncate = Enum.TextTruncate.AtEnd
     self._titleLabel = titleLabel
 
@@ -5000,8 +5407,8 @@ function Venyx.new(options)
     end
     local subLabel = makeText(topbar, metaText, 9, self.Theme.ModernAccent, Enum.Font.Gotham)
     subLabel.Name = "Subtitle"
-    subLabel.Position = UDim2.new(0, 12, 0, 21)
-    subLabel.Size = UDim2.new(1, -130, 0, 13)
+    subLabel.Position = UDim2.new(0, 12, 0, 27)
+    subLabel.Size = UDim2.new(1, -130, 0, 15)
     subLabel.TextTransparency = 0.15
     subLabel.TextTruncate = Enum.TextTruncate.AtEnd
     subLabel.ZIndex = 7
@@ -5269,6 +5676,10 @@ function Venyx.new(options)
         task.defer(function()
             if not self._destroyed then self:LoadConfig(cfgPath) end
         end)
+    end
+    self._statusBarName = options.showName or options.statusBarName or title
+    if options.statusBar ~= false then
+        self:SetStatusBar(true)
     end
     self:EnableMobileSupport(self._mobileEnabled)
     return self
