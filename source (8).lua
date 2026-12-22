@@ -4148,13 +4148,125 @@ end
 function UI:ToggleMinimise()
     if self._destroyed or not self._main then return false end
     self._minimised = not self._minimised
-    self._main.ClipsDescendants = self._minimised
     if self._minimised then
-        tween(self._main, 0.2, { Size = UDim2.new(0, 511, 0, 38) })
+        self._maximised = false
+        if self._maxBtn then self._maxBtn.Text = "□" end
+        self._preMinSize = self._main.Size
+        self._main.ClipsDescendants = true
+        tween(self._main, 0.2, { Size = UDim2.new(0, self._main.Size.X.Offset, 0, 38) })
     else
-        tween(self._main, 0.2, { Size = UDim2.new(0, 511, 0, 428) })
+        self._main.ClipsDescendants = false
+        tween(self._main, 0.2, { Size = self._preMinSize or UDim2.new(0, 511, 0, 428) })
     end
     return self._minimised
+end
+
+-- [OPT:UX] ToggleMaximise: expands window to fit viewport (or restores 511x428 Classic size).
+function UI:ToggleMaximise()
+    if self._destroyed or not self._main then return false end
+    self._maximised = not self._maximised
+    if self._minimised then
+        self._minimised = false
+        self._main.ClipsDescendants = false
+    end
+    if self._maximised then
+        self._restoreSize = self._main.Size
+        self._restorePos = self._main.Position
+        local cam = Workspace.CurrentCamera
+        local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+        local targetW = math.max(511, math.floor(vp.X * 0.86))
+        local targetH = math.max(428, math.floor(vp.Y * 0.84))
+        local targetX = math.floor((vp.X - targetW) * 0.5)
+        local targetY = math.floor((vp.Y - targetH) * 0.5)
+        if self._maxBtn then self._maxBtn.Text = "❐" end
+        tween(self._main, 0.2, {
+            Size = UDim2.new(0, targetW, 0, targetH),
+            Position = UDim2.new(0, targetX, 0, targetY),
+        })
+    else
+        if self._maxBtn then self._maxBtn.Text = "□" end
+        tween(self._main, 0.2, {
+            Size = self._restoreSize or UDim2.new(0, 511, 0, 428),
+            Position = self._restorePos or self._expandedPosition,
+        })
+    end
+    return self._maximised
+end
+
+-- [OPT:UX][OPT:SCALE] Built-in Client Settings hub (lazy-built on first click of TopBar gear icon).
+function UI:OpenSettings()
+    if self._destroyed then return nil end
+    if not self._clientSettingsPage or self._clientSettingsPage._destroyed then
+        self._clientSettingsPage = self:addPage({
+            title = "Client Settings",
+            icon = resolveNamedIcon("settings"),
+            builder = function(page)
+                local perfSec = page:addSection({ title = "Performance, Lazy & Chunk", collapsible = true })
+                perfSec:addToggle("Low GPU Mode (Hide Glow)", self._lowGpu == true, function(s) self:SetLowGpu(s) end)
+                perfSec:addToggle("Reduced Motion (Snap Tweens)", self._reducedMotion == true, function(s) self:SetReducedMotion(s) end)
+                perfSec:addToggle("Auto Sleep When Hidden", self._autoSleep == true, function(s) self:SetAutoSleep(s) end)
+                perfSec:addToggle("Mobile Support", self._mobileEnabled == true, function(s) self:EnableMobileSupport(s) end)
+                perfSec:addButton("Show Perf Stats (Lazy/Cache/Conns)", function()
+                    local st = self:GetPerfStats()
+                    self:Toast({
+                        title = "Perf Stats",
+                        subtitle = string.format("Controls:%d | Conns:%d | Lazy:%d | Text:%d",
+                            st.controls, st.activeConnections, st.lazyPagesPending, st.textCacheEntries),
+                        duration = 3.5,
+                    })
+                end)
+
+                local themeSec = page:addSection({ title = "Theme & Display", collapsible = true })
+                themeSec:addDropdown("Theme Preset", { "default", "cobalt", "ember", "amethyst", "frost", "rose" }, "default", function(name)
+                    self:ChangeTheme(name)
+                end)
+                themeSec:addButton("Minimise / Restore TopBar", function() self:ToggleMinimise() end)
+                themeSec:addButton("Maximise / Restore Window", function() self:ToggleMaximise() end)
+
+                local cfgSec = page:addSection({ title = "Config Profiles", collapsible = true })
+                local activeCfg = self._configFileName or "VenyxConfig"
+                cfgSec:addTextbox("Profile Name", activeCfg, function(txt)
+                    if txt ~= "" then activeCfg = txt end
+                end)
+                cfgSec:addButton("Save Config (Debounced)", function()
+                    local _, p = self:GetConfigPath(activeCfg)
+                    self:SaveConfigDebounced(p, 0.25)
+                    self:Toast({ title = "Config Saved", subtitle = p, duration = 2.5 })
+                end)
+                cfgSec:addButton("Load Config", function()
+                    local _, p = self:GetConfigPath(activeCfg)
+                    local ok, res = self:LoadConfig(p)
+                    self:Toast({ title = "Load Config", subtitle = ok and ("Loaded " .. tostring(res)) or tostring(res), duration = 2.5 })
+                end)
+                cfgSec:addButton("List Saved Profiles", function()
+                    local list = self:ListConfigs()
+                    self:Toast({ title = "Profiles", subtitle = #list > 0 and table.concat(list, ", ") or "(empty)", duration = 3 })
+                end)
+                cfgSec:addButton("Delete Active Profile", function()
+                    local ok, err = self:DeleteConfig(activeCfg)
+                    self:Toast({ title = "Delete Config", subtitle = ok and ("Deleted " .. activeCfg) or tostring(err), duration = 2.5 })
+                end)
+                cfgSec:addButton("Reset All Defaults", function()
+                    self:ResetDefaults()
+                    self:Toast({ title = "Reset", subtitle = "Restored defaults & expanded sections.", duration = 2.5 })
+                end)
+
+                local sysSec = page:addSection({ title = "System", collapsible = true })
+                sysSec:addButton("Destroy UI Cleanly", function()
+                    self:Popup({
+                        title = "Destroy Venyx UI?",
+                        content = "This will close the window and disconnect all active listeners.",
+                        options = {
+                            { text = "Cancel", style = "neutral" },
+                            { text = "Destroy", style = "danger", callback = function() self:Destroy() end },
+                        },
+                    })
+                end)
+            end,
+        })
+    end
+    self:SelectPage(self._clientSettingsPage)
+    return self._clientSettingsPage
 end
 
 -- [OPT:UX] Add a compact Classic Venyx status pill/tag to the TopBar ("left" or "right").
@@ -4169,7 +4281,7 @@ function UI:CreateTag(options)
             BackgroundTransparency = 1,
             BorderSizePixel = 0,
             Position = UDim2.new(0, 12, 0, 0),
-            Size = UDim2.new(1, -24, 1, 0),
+            Size = UDim2.new(1, -118, 1, 0),
             ZIndex = 7,
         })
         create("UIListLayout", self._tagContainer, {
@@ -4216,7 +4328,7 @@ function UI:SetProfile(subtitle)
         return nil
     end
     if not self._profileCard then
-        if self._nav then self._nav.Size = UDim2.new(1, 0, 1, -60) end
+        if self._nav then self._nav.Size = UDim2.new(1, 0, 1, -70) end
         local card = create("Frame", self._navRoot, {
             Name = "ProfileFooter",
             BackgroundColor3 = self.Theme.Accent,
@@ -4224,7 +4336,7 @@ function UI:SetProfile(subtitle)
             BorderSizePixel = 0,
             AnchorPoint = Vector2.new(0, 1),
             Position = UDim2.new(0, 4, 1, -4),
-            Size = UDim2.new(1, -8, 0, 38),
+            Size = UDim2.new(1, -8, 0, 50),
             ZIndex = 4,
         })
         create("UICorner", card, { CornerRadius = UDim.new(0, 4) })
@@ -4232,26 +4344,35 @@ function UI:SetProfile(subtitle)
         local avatar = create("ImageLabel", card, {
             Name = "Avatar",
             BackgroundTransparency = 1,
-            Position = UDim2.new(0, 4, 0.5, -13),
-            Size = UDim2.new(0, 26, 0, 26),
+            Position = UDim2.new(0, 5, 0.5, -14),
+            Size = UDim2.new(0, 28, 0, 28),
             Image = player and ("rbxthumb://type=AvatarHeadShot&id=" .. tostring(player.UserId) .. "&w=48&h=48") or "",
             ZIndex = 5,
         })
         create("UICorner", avatar, { CornerRadius = UDim.new(1, 0) })
         local nameLbl = makeText(card, player and player.DisplayName or "Player", 10, self.Theme.TextColor, Enum.Font.GothamSemibold)
-        nameLbl.Position = UDim2.new(0, 34, 0, 4)
-        nameLbl.Size = UDim2.new(1, -38, 0, 14)
+        nameLbl.Position = UDim2.new(0, 38, 0, 4)
+        nameLbl.Size = UDim2.new(1, -42, 0, 13)
         nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
         nameLbl.ZIndex = 5
         self:_bindTheme(nameLbl, "TextColor3", "TextColor")
         local subLbl = makeText(card, "", 9, self.Theme.ModernAccent, Enum.Font.Gotham)
-        subLbl.Position = UDim2.new(0, 34, 0, 19)
-        subLbl.Size = UDim2.new(1, -38, 0, 13)
+        subLbl.Position = UDim2.new(0, 38, 0, 18)
+        subLbl.Size = UDim2.new(1, -42, 0, 12)
         subLbl.TextTruncate = Enum.TextTruncate.AtEnd
         subLbl.ZIndex = 5
         self:_bindTheme(subLbl, "TextColor3", "ModernAccent")
+        -- [OPT:UX] Player UserId line in profile footer.
+        local idLbl = makeText(card, player and ("ID: " .. tostring(player.UserId)) or "ID: -", 9, self.Theme.TextColor, Enum.Font.Gotham)
+        idLbl.TextTransparency = 0.35
+        idLbl.Position = UDim2.new(0, 38, 0, 31)
+        idLbl.Size = UDim2.new(1, -42, 0, 12)
+        idLbl.TextTruncate = Enum.TextTruncate.AtEnd
+        idLbl.ZIndex = 5
+        self:_bindTheme(idLbl, "TextColor3", "TextColor")
         self._profileCard = card
         self._profileSub = subLbl
+        self._profileId = idLbl
     end
     self._profileSub.Text = subtitle and tostring(subtitle) or (player and ("@" .. player.Name) or "")
     return self._profileCard
@@ -4592,6 +4713,7 @@ function Venyx.new(options)
         _translations = type(options.translations) == "table" and options.translations or {},
         _translator = type(options.translator) == "function" and options.translator or nil,
         _minimised = false,
+        _maximised = false,
         _configFolder = options.configuration and options.configuration.folder or "VenyxConfigs",
         _configFileName = options.configuration and options.configuration.fileName or nil,
         _autoSave = options.configuration and options.configuration.autoSave == true or false,
@@ -4722,8 +4844,44 @@ function Venyx.new(options)
     titleLabel.Size = UDim2.new(1, -24, 1, 0)
     titleLabel.ZIndex = 7
     self:_bindTheme(titleLabel, "TextColor3", "TextColor")
+    titleLabel.Size = UDim2.new(1, -130, 1, 0)
+    titleLabel.TextTruncate = Enum.TextTruncate.AtEnd
     self._titleLabel = titleLabel
     self:_refreshHeaderDecoration()
+
+    -- [OPT:UX] Classic Venyx TopBar controls: Settings (⚙), Minimise (–), Maximise (□), Close/Hide (×).
+    local function makeTopBtn(name, glyph, rightOffset, textSize)
+        local btn = create("TextButton", topbar, {
+            Name = name,
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, rightOffset, 0.5, 0),
+            Size = UDim2.new(0, 22, 0, 22),
+            BackgroundColor3 = self.Theme.LightContrast,
+            BackgroundTransparency = 0.35,
+            BorderSizePixel = 0,
+            AutoButtonColor = false,
+            Font = Enum.Font.GothamBold,
+            Text = glyph,
+            TextColor3 = self.Theme.TextColor,
+            TextSize = textSize or 12,
+            ZIndex = 9,
+        })
+        create("UICorner", btn, { CornerRadius = UDim.new(0, 4) })
+        self:_bindTheme(btn, "BackgroundColor3", "LightContrast")
+        self:_bindTheme(btn, "TextColor3", "TextColor")
+        return btn
+    end
+
+    local settingsBtn = makeTopBtn("ClientSettingsBtn", "⚙", -86, 12)
+    local minBtn = makeTopBtn("MinimiseBtn", "–", -60, 13)
+    local maxBtn = makeTopBtn("MaximiseBtn", "□", -34, 11)
+    local closeBtn = makeTopBtn("CloseBtn", "×", -8, 14)
+    self._maxBtn = maxBtn
+
+    self:_connect(settingsBtn.Activated, function() self:OpenSettings() end)
+    self:_connect(minBtn.Activated, function() self:ToggleMinimise() end)
+    self:_connect(maxBtn.Activated, function() self:ToggleMaximise() end)
+    self:_connect(closeBtn.Activated, function() self:toggle(false) end)
 
     local signatureLine = create("Frame", topbar, {
         Name = "ModernSignatureLine",
