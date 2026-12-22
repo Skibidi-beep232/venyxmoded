@@ -1316,6 +1316,9 @@ function UI:SelectPage(pageOrTitle)
     if not selected or selected.library ~= self or selected._destroyed then
         return false
     end
+    if self._settingsOverlayOpen then
+        self:CloseSettings()
+    end
     if self.focusedPage == selected then
         return true
     end
@@ -1633,6 +1636,21 @@ function Section:addButton(titleOrOptions, callback)
         debounce = true
         venyxPop(button, 10)
 
+        -- [OPT:UX][OPT:GPU] Lazy bright-green outline flash on click (created on first press).
+        local flashStroke = button:FindFirstChild("PressGlowStroke")
+        if not flashStroke then
+            flashStroke = create("UIStroke", button, {
+                Name = "PressGlowStroke",
+                Color = Color3.fromRGB(72, 232, 130),
+                Thickness = 1.5,
+                Transparency = 1,
+                ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+            })
+        end
+        flashStroke.Color = Color3.fromRGB(72, 232, 130)
+        flashStroke.Transparency = 0
+        tween(flashStroke, 0.35, { Transparency = 1 })
+
         label.TextSize = 0
         tween(label, 0.2, { TextSize = 14 })
         task.wait(0.2)
@@ -1742,11 +1760,12 @@ function Section:addToggle(titleOrOptions, defaultValue, callback)
         local destination = nextValue and UDim2.new(0, 20, 0.5, -6)
             or UDim2.new(0, 2, 0.5, -6)
 
-        -- Preserve the original two-part toggle movement: 0.2s compressed
-        -- travel, then a 0.1s settle into the final size and position.
+        -- [OPT:UX] Toggle knob smoothly animates to green when ON and back to Theme.TextColor when OFF.
+        local targetKnobColor = nextValue and Color3.fromRGB(68, 214, 118) or ui.Theme.TextColor
         tween(knob, 0.2, {
             Size = UDim2.new(1, -22, 1, -9),
             Position = destination + UDim2.new(0, 0, 0, 2.5),
+            ImageColor3 = targetKnobColor,
         })
 
         task.wait(0.1)
@@ -1757,6 +1776,7 @@ function Section:addToggle(titleOrOptions, defaultValue, callback)
         tween(knob, 0.1, {
             Size = UDim2.new(1, -22, 1, -4),
             Position = destination,
+            ImageColor3 = targetKnobColor,
         })
     end
 
@@ -4193,80 +4213,166 @@ function UI:ToggleMaximise()
     return self._maximised
 end
 
--- [OPT:UX][OPT:SCALE] Built-in Client Settings hub (lazy-built on first click of TopBar gear icon).
-function UI:OpenSettings()
-    if self._destroyed then return nil end
-    if not self._clientSettingsPage or self._clientSettingsPage._destroyed then
-        self._clientSettingsPage = self:addPage({
-            title = "Client Settings",
-            icon = resolveNamedIcon("settings"),
-            builder = function(page)
-                local perfSec = page:addSection({ title = "Performance, Lazy & Chunk", collapsible = true })
-                perfSec:addToggle("Low GPU Mode (Hide Glow)", self._lowGpu == true, function(s) self:SetLowGpu(s) end)
-                perfSec:addToggle("Reduced Motion (Snap Tweens)", self._reducedMotion == true, function(s) self:SetReducedMotion(s) end)
-                perfSec:addToggle("Auto Sleep When Hidden", self._autoSleep == true, function(s) self:SetAutoSleep(s) end)
-                perfSec:addToggle("Mobile Support", self._mobileEnabled == true, function(s) self:EnableMobileSupport(s) end)
-                perfSec:addButton("Show Perf Stats (Lazy/Cache/Conns)", function()
-                    local st = self:GetPerfStats()
-                    self:Toast({
-                        title = "Perf Stats",
-                        subtitle = string.format("Controls:%d | Conns:%d | Lazy:%d | Text:%d",
-                            st.controls, st.activeConnections, st.lazyPagesPending, st.textCacheEntries),
-                        duration = 3.5,
-                    })
-                end)
-
-                local themeSec = page:addSection({ title = "Theme & Display", collapsible = true })
-                themeSec:addDropdown("Theme Preset", { "default", "cobalt", "ember", "amethyst", "frost", "rose" }, "default", function(name)
-                    self:ChangeTheme(name)
-                end)
-                themeSec:addButton("Minimise / Restore TopBar", function() self:ToggleMinimise() end)
-                themeSec:addButton("Maximise / Restore Window", function() self:ToggleMaximise() end)
-
-                local cfgSec = page:addSection({ title = "Config Profiles", collapsible = true })
-                local activeCfg = self._configFileName or "VenyxConfig"
-                cfgSec:addTextbox("Profile Name", activeCfg, function(txt)
-                    if txt ~= "" then activeCfg = txt end
-                end)
-                cfgSec:addButton("Save Config (Debounced)", function()
-                    local _, p = self:GetConfigPath(activeCfg)
-                    self:SaveConfigDebounced(p, 0.25)
-                    self:Toast({ title = "Config Saved", subtitle = p, duration = 2.5 })
-                end)
-                cfgSec:addButton("Load Config", function()
-                    local _, p = self:GetConfigPath(activeCfg)
-                    local ok, res = self:LoadConfig(p)
-                    self:Toast({ title = "Load Config", subtitle = ok and ("Loaded " .. tostring(res)) or tostring(res), duration = 2.5 })
-                end)
-                cfgSec:addButton("List Saved Profiles", function()
-                    local list = self:ListConfigs()
-                    self:Toast({ title = "Profiles", subtitle = #list > 0 and table.concat(list, ", ") or "(empty)", duration = 3 })
-                end)
-                cfgSec:addButton("Delete Active Profile", function()
-                    local ok, err = self:DeleteConfig(activeCfg)
-                    self:Toast({ title = "Delete Config", subtitle = ok and ("Deleted " .. activeCfg) or tostring(err), duration = 2.5 })
-                end)
-                cfgSec:addButton("Reset All Defaults", function()
-                    self:ResetDefaults()
-                    self:Toast({ title = "Reset", subtitle = "Restored defaults & expanded sections.", duration = 2.5 })
-                end)
-
-                local sysSec = page:addSection({ title = "System", collapsible = true })
-                sysSec:addButton("Destroy UI Cleanly", function()
-                    self:Popup({
-                        title = "Destroy Venyx UI?",
-                        content = "This will close the window and disconnect all active listeners.",
-                        options = {
-                            { text = "Cancel", style = "neutral" },
-                            { text = "Destroy", style = "danger", callback = function() self:Destroy() end },
-                        },
-                    })
-                end)
-            end,
-        })
+-- [OPT:UX][OPT:SCALE] Client Settings overlay: overrides current tab area WITHOUT creating a new sidebar tab!
+function UI:CloseSettings()
+    if not self._settingsOverlayOpen then return false end
+    self._settingsOverlayOpen = false
+    if self._settingsOverlayContainer then
+        self._settingsOverlayContainer.Visible = false
     end
-    self:SelectPage(self._clientSettingsPage)
-    return self._clientSettingsPage
+    if self.focusedPage and self.focusedPage.container then
+        self.focusedPage.container.Visible = true
+    end
+    return true
+end
+
+function UI:OpenSettings()
+    if self._destroyed or not self._main then return nil end
+    -- Toggle off if already open
+    if self._settingsOverlayOpen then
+        self:CloseSettings()
+        return self._settingsOverlayPage
+    end
+
+    if not self._settingsOverlayContainer then
+        local content = create("ScrollingFrame", self._main, {
+            Name = "ClientSettingsOverlay",
+            Active = true,
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Position = UDim2.new(0, 134, 0, 46),
+            Size = UDim2.new(1, -142, 1, -56),
+            CanvasSize = UDim2.new(0, 0, 0, 0),
+            ScrollBarThickness = 3,
+            ScrollBarImageColor3 = self.Theme.DarkContrast,
+            Visible = false,
+            ZIndex = 6,
+        })
+        self:_bindTheme(content, "ScrollBarImageColor3", "DarkContrast")
+        local list = create("UIListLayout", content, {
+            SortOrder = Enum.SortOrder.LayoutOrder,
+            Padding = UDim.new(0, 10),
+        })
+        local overlayPage = setmetatable({
+            library = self,
+            title = "Client Settings",
+            sections = {},
+            container = content,
+            layout = list,
+            _destroyed = false,
+            _built = true,
+            _isOverlay = true,
+        }, Page)
+        self:_connect(list:GetPropertyChangedSignal("AbsoluteContentSize"), function()
+            content.CanvasSize = UDim2.new(0, 0, 0, list.AbsoluteContentSize.Y + 12)
+        end)
+
+        self._settingsOverlayContainer = content
+        self._settingsOverlayPage = overlayPage
+
+        self:BeginBatch()
+        local headerSec = overlayPage:addSection({ title = "Client Settings (Overlay)", collapsible = false })
+        headerSec:addButton("← Back to Current Tab", function() self:CloseSettings() end)
+
+        local perfSec = overlayPage:addSection({ title = "Performance, Lazy & Chunk", collapsible = true })
+        perfSec:addToggle("Low GPU Mode (Hide Glow)", self._lowGpu == true, function(s) self:SetLowGpu(s) end)
+        perfSec:addToggle("Reduced Motion (Snap Tweens)", self._reducedMotion == true, function(s) self:SetReducedMotion(s) end)
+        perfSec:addToggle("Auto Sleep When Hidden", self._autoSleep == true, function(s) self:SetAutoSleep(s) end)
+        perfSec:addToggle("Mobile Support", self._mobileEnabled == true, function(s) self:EnableMobileSupport(s) end)
+        perfSec:addButton("Show Perf Stats (Lazy/Cache/Conns)", function()
+            local st = self:GetPerfStats()
+            self:Toast({
+                title = "Perf Stats",
+                subtitle = string.format("Controls:%d | Conns:%d | Lazy:%d | Text:%d",
+                    st.controls, st.activeConnections, st.lazyPagesPending, st.textCacheEntries),
+                duration = 3.5,
+            })
+        end)
+
+        local themeSec = overlayPage:addSection({ title = "Theme & Display", collapsible = true })
+        themeSec:addDropdown("Theme Preset", { "default", "cobalt", "ember", "amethyst", "frost", "rose" }, "default", function(name)
+            self:ChangeTheme(name)
+        end)
+        themeSec:addButton("Minimise / Restore TopBar", function() self:ToggleMinimise() end)
+        themeSec:addButton("Maximise / Restore Window", function() self:ToggleMaximise() end)
+
+        local cfgSec = overlayPage:addSection({ title = "Config Profiles", collapsible = true })
+        local activeCfg = self._configFileName or "VenyxConfig"
+        cfgSec:addTextbox("Profile Name", activeCfg, function(txt)
+            if txt ~= "" then activeCfg = txt end
+        end)
+        cfgSec:addButton("Save Config (Debounced)", function()
+            local _, p = self:GetConfigPath(activeCfg)
+            self:SaveConfigDebounced(p, 0.25)
+            self:Toast({ title = "Config Saved", subtitle = p, duration = 2.5 })
+        end)
+        cfgSec:addButton("Load Config", function()
+            local _, p = self:GetConfigPath(activeCfg)
+            local ok, res = self:LoadConfig(p)
+            self:Toast({ title = "Load Config", subtitle = ok and ("Loaded " .. tostring(res)) or tostring(res), duration = 2.5 })
+        end)
+        cfgSec:addButton("List Saved Profiles", function()
+            local listNames = self:ListConfigs()
+            self:Toast({ title = "Profiles", subtitle = #listNames > 0 and table.concat(listNames, ", ") or "(empty)", duration = 3 })
+        end)
+        cfgSec:addButton("Delete Active Profile", function()
+            local ok, err = self:DeleteConfig(activeCfg)
+            self:Toast({ title = "Delete Config", subtitle = ok and ("Deleted " .. activeCfg) or tostring(err), duration = 2.5 })
+        end)
+        cfgSec:addButton("Reset All Defaults", function()
+            self:ResetDefaults()
+            self:Toast({ title = "Reset", subtitle = "Restored defaults & expanded sections.", duration = 2.5 })
+        end)
+
+        local sysSec = overlayPage:addSection({ title = "System", collapsible = true })
+        sysSec:addButton("Destroy UI Cleanly", function()
+            self:Popup({
+                title = "Destroy Venyx UI?",
+                content = "This will close the window and disconnect all active listeners.",
+                options = {
+                    { text = "Cancel", style = "neutral" },
+                    { text = "Destroy", style = "danger", callback = function() self:Destroy() end },
+                },
+            })
+        end)
+        self:EndBatch()
+        for _, sec in ipairs(overlayPage.sections) do
+            if sec.outer then sec.outer.ImageTransparency = 0 end
+            if sec.titleLabel then sec.titleLabel.TextTransparency = 0 end
+            sec:Resize(true)
+        end
+        content.CanvasSize = UDim2.new(0, 0, 0, list.AbsoluteContentSize.Y + 12)
+    end
+
+    if self.focusedPage and self.focusedPage.container then
+        self.focusedPage.container.Visible = false
+    end
+    self._settingsOverlayOpen = true
+    self._settingsOverlayContainer.Visible = true
+    return self._settingsOverlayPage
+end
+
+-- [OPT:GC] Zero-GC live search filter across sections & controls inside the currently active page.
+function UI:FilterCurrentPage(query)
+    local q = tostring(query or ""):lower()
+    local page = self._settingsOverlayOpen and self._settingsOverlayPage or self.focusedPage
+    if not page or not page.sections then return end
+    for _, sec in ipairs(page.sections) do
+        if not sec._destroyed and sec.outer then
+            local secMatch = (q == "") or tostring(sec.title or ""):lower():find(q, 1, true) ~= nil
+            local anyVisible = false
+            for _, h in ipairs(sec._handles or {}) do
+                if h and h.Instance then
+                    local hTitle = tostring(h.Options and h.Options.title or h.Instance.Name or ""):lower()
+                    local match = (q == "") or secMatch or (hTitle:find(q, 1, true) ~= nil)
+                    h.Instance.Visible = match and not sec._collapsed
+                    if match then anyVisible = true end
+                end
+            end
+            sec.outer.Visible = (q == "") or secMatch or anyVisible
+            sec:Resize(true)
+        end
+    end
 end
 
 -- [OPT:UX] Add a compact Classic Venyx status pill/tag to the TopBar ("left" or "right").
@@ -4324,11 +4430,11 @@ function UI:SetProfile(subtitle)
     if subtitle == false then
         if self._profileCard and self._profileCard.Parent then self._profileCard:Destroy() end
         self._profileCard = nil
-        if self._nav then self._nav.Size = UDim2.new(1, 0, 1, -20) end
+        if self._nav then self._nav.Size = UDim2.new(1, 0, 1, -46) end
         return nil
     end
     if not self._profileCard then
-        if self._nav then self._nav.Size = UDim2.new(1, 0, 1, -70) end
+        if self._nav then self._nav.Size = UDim2.new(1, 0, 1, -96) end
         local card = create("Frame", self._navRoot, {
             Name = "ProfileFooter",
             BackgroundColor3 = self.Theme.Accent,
@@ -4808,13 +4914,49 @@ function Venyx.new(options)
     self._navRoot = pagesRoot
     -- Optional low-contrast texture layer from a Roblox-uploaded UI Resources asset.
     self:_refreshGridTexture()
+    -- [OPT:UX] Compact Sidebar Search bar (filters active tab controls in real time, zero GC).
+    local searchBoxBg = create("ImageLabel", pagesRoot, {
+        Name = "SidebarSearch",
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Position = UDim2.new(0, 6, 0, 8),
+        Size = UDim2.new(1, -12, 0, 22),
+        Image = CLASSIC_ASSETS.Module,
+        ImageColor3 = self.Theme.LightContrast,
+        ScaleType = Enum.ScaleType.Slice,
+        SliceCenter = CLASSIC_SLICE,
+        ZIndex = 5,
+    })
+    self:_bindTheme(searchBoxBg, "ImageColor3", "LightContrast")
+    local sidebarSearch = create("TextBox", searchBoxBg, {
+        Name = "SearchInput",
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Position = UDim2.new(0, 8, 0, 0),
+        Size = UDim2.new(1, -16, 1, 0),
+        ClearTextOnFocus = false,
+        Font = Enum.Font.Gotham,
+        PlaceholderText = "Search...",
+        PlaceholderColor3 = Color3.fromRGB(145, 145, 145),
+        Text = "",
+        TextColor3 = self.Theme.TextColor,
+        TextSize = 10,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 6,
+    })
+    self:_bindTheme(sidebarSearch, "TextColor3", "TextColor")
+    self._sidebarSearch = sidebarSearch
+    self:_connect(sidebarSearch:GetPropertyChangedSignal("Text"), function()
+        self:FilterCurrentPage(sidebarSearch.Text)
+    end)
+
     local nav = create("ScrollingFrame", pagesRoot, {
         Name = "Pages_Container",
         Active = true,
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        Position = UDim2.new(0, 0, 0, 10),
-        Size = UDim2.new(1, 0, 1, -20),
+        Position = UDim2.new(0, 0, 0, 36),
+        Size = UDim2.new(1, 0, 1, -46),
         CanvasSize = UDim2.new(0, 0, 0, 314),
         ScrollBarThickness = 0,
         ZIndex = 4,
@@ -4844,9 +4986,27 @@ function Venyx.new(options)
     titleLabel.Size = UDim2.new(1, -24, 1, 0)
     titleLabel.ZIndex = 7
     self:_bindTheme(titleLabel, "TextColor3", "TextColor")
-    titleLabel.Size = UDim2.new(1, -130, 1, 0)
+    titleLabel.Position = UDim2.new(0, 12, 0, 3)
+    titleLabel.Size = UDim2.new(1, -130, 0, 18)
     titleLabel.TextTruncate = Enum.TextTruncate.AtEnd
     self._titleLabel = titleLabel
+
+    -- [OPT:UX] Small subtitle & author caption right underneath the TopBar title.
+    local subtitleStr = options.subtitle ~= nil and tostring(options.subtitle) or "Ultra-Scale Edition"
+    local authorStr = options.author ~= nil and tostring(options.author) or "by Venyx Modded"
+    local metaText = subtitleStr
+    if authorStr ~= "" then
+        metaText = (metaText ~= "" and (metaText .. "  •  ") or "") .. authorStr
+    end
+    local subLabel = makeText(topbar, metaText, 9, self.Theme.ModernAccent, Enum.Font.Gotham)
+    subLabel.Name = "Subtitle"
+    subLabel.Position = UDim2.new(0, 12, 0, 21)
+    subLabel.Size = UDim2.new(1, -130, 0, 13)
+    subLabel.TextTransparency = 0.15
+    subLabel.TextTruncate = Enum.TextTruncate.AtEnd
+    subLabel.ZIndex = 7
+    self:_bindTheme(subLabel, "TextColor3", "ModernAccent")
+    self._subtitleLabel = subLabel
     self:_refreshHeaderDecoration()
 
     -- [OPT:UX] Classic Venyx TopBar controls: Settings (⚙), Minimise (–), Maximise (□), Close/Hide (×).
@@ -4872,7 +5032,33 @@ function Venyx.new(options)
         return btn
     end
 
-    local settingsBtn = makeTopBtn("ClientSettingsBtn", "⚙", -86, 12)
+    -- [OPT:UX] Crisp ImageButton gear icon (replaces raw Unicode glyph that can render poorly).
+    local settingsBtn = create("ImageButton", topbar, {
+        Name = "ClientSettingsBtn",
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -86, 0.5, 0),
+        Size = UDim2.new(0, 22, 0, 22),
+        BackgroundColor3 = self.Theme.LightContrast,
+        BackgroundTransparency = 0.35,
+        BorderSizePixel = 0,
+        AutoButtonColor = false,
+        Image = "",
+        ZIndex = 9,
+    })
+    create("UICorner", settingsBtn, { CornerRadius = UDim.new(0, 4) })
+    self:_bindTheme(settingsBtn, "BackgroundColor3", "LightContrast")
+    local settingsIcon = create("ImageLabel", settingsBtn, {
+        Name = "Icon",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.new(0, 14, 0, 14),
+        BackgroundTransparency = 1,
+        Image = resolveNamedIcon("settings"),
+        ImageColor3 = self.Theme.TextColor,
+        ScaleType = Enum.ScaleType.Fit,
+        ZIndex = 10,
+    })
+    self:_bindTheme(settingsIcon, "ImageColor3", "TextColor")
     local minBtn = makeTopBtn("MinimiseBtn", "–", -60, 13)
     local maxBtn = makeTopBtn("MaximiseBtn", "□", -34, 11)
     local closeBtn = makeTopBtn("CloseBtn", "×", -8, 14)
