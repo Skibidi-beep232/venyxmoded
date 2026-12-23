@@ -57,9 +57,10 @@
 
 local Venyx = {}
 Venyx.__index = Venyx
-Venyx.Version = "3.0.7"
+Venyx.Version = "3.1.0"
 Venyx.Name = "Venyx Modded"
-Venyx.Build = "Classic-Modern-AssetPack-307-UltraScale"
+Venyx.Build = "FastBoot-310-Virtualized"
+Venyx.SourceBytes = 0
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -304,6 +305,9 @@ local ASSET_LRU_ORDER = {}
 local ASSET_PENDING_REQUESTS = {}
 local ASSET_PENDING_ICONS = setmetatable({}, { __mode = "k" })
 local ASSET_CACHE_FOLDER = "VenyxAssets"
+local ASSET_CACHE_HITS = 0
+local ASSET_CACHE_MISSES = 0
+local INSTANCE_UI_MAP = setmetatable({}, { __mode = "k" }) -- [OPT:FASTBOOT] Weak Instance -> UI owner map
 
 local function touchAssetLru(key)
     for i = #ASSET_LRU_ORDER, 1, -1 do
@@ -328,27 +332,34 @@ local function ensureAssetFolder()
     end
 end
 
-local function resolveAssetAsync(cacheKey, urlOrId, targetInstance, propertyName)
+local function resolveAssetAsync(cacheKey, urlOrId, targetInstance, propertyName, onSettled)
     if targetInstance and propertyName then
         ASSET_PENDING_ICONS[targetInstance] = cacheKey
     end
     local cached = ASSET_CONTENT_CACHE[cacheKey]
     if cached then
+        ASSET_CACHE_HITS += 1
         touchAssetLru(cacheKey)
         if targetInstance and targetInstance.Parent and ASSET_PENDING_ICONS[targetInstance] == cacheKey then
             pcall(function() targetInstance[propertyName] = cached end)
             ASSET_PENDING_ICONS[targetInstance] = nil
         end
+        if type(onSettled) == "function" then onSettled(cached, nil) end
         return cached
     end
-    if type(urlOrId) ~= "string" then return nil end
+    if type(urlOrId) ~= "string" then
+        if type(onSettled) == "function" then onSettled(nil, "invalid_url") end
+        return nil
+    end
     if urlOrId:match("^rbxassetid://") or urlOrId:match("^rbxthumb://") then
+        ASSET_CACHE_HITS += 1
         ASSET_CONTENT_CACHE[cacheKey] = urlOrId
         touchAssetLru(cacheKey)
         if targetInstance and targetInstance.Parent and ASSET_PENDING_ICONS[targetInstance] == cacheKey then
             pcall(function() targetInstance[propertyName] = urlOrId end)
             ASSET_PENDING_ICONS[targetInstance] = nil
         end
+        if type(onSettled) == "function" then onSettled(urlOrId, nil) end
         return urlOrId
     end
     -- Executor local disk cache via getcustomasset
@@ -359,40 +370,53 @@ local function resolveAssetAsync(cacheKey, urlOrId, targetInstance, propertyName
         if okExists and exists then
             local okAsset, assetUri = pcall(customAsset, diskPath)
             if okAsset and assetUri then
+                ASSET_CACHE_HITS += 1
                 ASSET_CONTENT_CACHE[cacheKey] = assetUri
                 touchAssetLru(cacheKey)
                 if targetInstance and targetInstance.Parent and ASSET_PENDING_ICONS[targetInstance] == cacheKey then
                     pcall(function() targetInstance[propertyName] = assetUri end)
                     ASSET_PENDING_ICONS[targetInstance] = nil
                 end
+                if type(onSettled) == "function" then onSettled(assetUri, nil) end
                 return assetUri
             end
         end
     end
-    -- Deduplicate concurrent HTTP downloads via pending coroutine list
+    -- Deduplicate concurrent HTTP downloads via pending waiter list
     if ASSET_PENDING_REQUESTS[cacheKey] then
-        local waiter = coroutine.running()
-        if waiter then
-            ASSET_PENDING_REQUESTS[cacheKey][#ASSET_PENDING_REQUESTS[cacheKey] + 1] = {
-                thread = waiter,
-                inst = targetInstance,
-                prop = propertyName,
-            }
-        end
+        ASSET_CACHE_HITS += 1
+        local waiters = ASSET_PENDING_REQUESTS[cacheKey]
+        waiters[#waiters + 1] = {
+            inst = targetInstance,
+            prop = propertyName,
+            cb = onSettled,
+        }
         return nil
     end
+    ASSET_CACHE_MISSES += 1
     ASSET_PENDING_REQUESTS[cacheKey] = {}
     task.spawn(function()
         local resolved = nil
+        local err = nil
         local okHttp, body = pcall(function() return game:HttpGet(urlOrId) end)
         if okHttp and type(body) == "string" and #body > 0 then
             if type(customAsset) == "function" and type(writefile) == "function" then
                 ensureAssetFolder()
                 if pcall(writefile, diskPath, body) then
                     local okAsset, uri = pcall(customAsset, diskPath)
-                    if okAsset and uri then resolved = uri end
+                    if okAsset and uri then
+                        resolved = uri
+                    else
+                        err = "customasset_failed"
+                    end
+                else
+                    err = "writefile_failed"
                 end
+            else
+                err = "no_customasset_api"
             end
+        else
+            err = "http_failed"
         end
         local waiters = ASSET_PENDING_REQUESTS[cacheKey]
         ASSET_PENDING_REQUESTS[cacheKey] = nil
@@ -403,14 +427,16 @@ local function resolveAssetAsync(cacheKey, urlOrId, targetInstance, propertyName
                 pcall(function() targetInstance[propertyName] = resolved end)
                 ASSET_PENDING_ICONS[targetInstance] = nil
             end
-            if waiters then
-                for i = 1, #waiters do
-                    local w = waiters[i]
-                    if w.inst and w.inst.Parent and ASSET_PENDING_ICONS[w.inst] == cacheKey then
-                        pcall(function() w.inst[w.prop] = resolved end)
-                        ASSET_PENDING_ICONS[w.inst] = nil
-                    end
+        end
+        if type(onSettled) == "function" then onSettled(resolved, err) end
+        if waiters then
+            for i = 1, #waiters do
+                local w = waiters[i]
+                if resolved and w.inst and w.inst.Parent and ASSET_PENDING_ICONS[w.inst] == cacheKey then
+                    pcall(function() w.inst[w.prop] = resolved end)
+                    ASSET_PENDING_ICONS[w.inst] = nil
                 end
+                if type(w.cb) == "function" then w.cb(resolved, err) end
             end
         end
     end)
@@ -571,15 +597,38 @@ local function getTweenInfo(duration, style, direction)
     return info
 end
 
--- [OPT:MEMORY][OPT:GPU] Active tween tracking (weak-keyed) + ReducedMotion instant-snap support.
-local ACTIVE_TWEENS = setmetatable({}, { __mode = "k" })
-local GLOBAL_REDUCED_MOTION = false
+-- [OPT:FASTBOOT][OPT:MEMORY][OPT:GPU] Per-UI tween tracking & reduced-motion (no shared globals!).
+local function registerTweenOwner(object, ui)
+    if object and ui then
+        INSTANCE_UI_MAP[object] = ui
+    end
+end
 
-local function tween(object, duration, properties, style, direction)
+local function resolveTweenOwner(object, explicitUi)
+    if explicitUi then return explicitUi end
+    local cur = object
+    local hops = 0
+    while cur and hops < 8 do
+        local owner = INSTANCE_UI_MAP[cur]
+        if owner then return owner end
+        cur = cur.Parent
+        hops += 1
+    end
+    return nil
+end
+
+local function tween(object, duration, properties, style, direction, explicitUi)
     if not object or not object.Parent then
         return nil
     end
-    if GLOBAL_REDUCED_MOTION or (duration and duration <= 0) then
+    local owner = resolveTweenOwner(object, explicitUi)
+    local reduced = owner and owner._reducedMotion == true or false
+    local perfMode = owner and owner._performanceMode or "Normal"
+    local effDuration = duration
+    if perfMode == "Performance" and effDuration and effDuration > 0 then
+        effDuration = effDuration * 0.5
+    end
+    if reduced or (effDuration and effDuration <= 0) then
         for property, value in pairs(properties) do
             pcall(function()
                 object[property] = value
@@ -587,8 +636,10 @@ local function tween(object, duration, properties, style, direction)
         end
         return nil
     end
-    local animation = TweenService:Create(object, getTweenInfo(duration, style, direction), properties)
-    ACTIVE_TWEENS[animation] = true
+    local animation = TweenService:Create(object, getTweenInfo(effDuration, style, direction), properties)
+    if owner and owner._tweens then
+        owner._tweens[animation] = true
+    end
     animation:Play()
     return animation
 end
@@ -975,6 +1026,7 @@ function UI:_bindTheme(object, property, themeKey)
     if not object or not themeKey then
         return
     end
+    INSTANCE_UI_MAP[object] = self
     local color = self.Theme[themeKey]
     if color then
         object[property] = color
@@ -984,6 +1036,13 @@ function UI:_bindTheme(object, property, themeKey)
         bindings = {}
         self._themeObjects[object] = bindings
     end
+    local prevKey = bindings[property]
+    if prevKey and prevKey ~= themeKey then
+        local prevBucket = self._themeBuckets[prevKey]
+        if prevBucket and prevBucket[object] == property then
+            prevBucket[object] = nil
+        end
+    end
     bindings[property] = themeKey
 
     local bucket = self._themeBuckets[themeKey]
@@ -992,6 +1051,10 @@ function UI:_bindTheme(object, property, themeKey)
         self._themeBuckets[themeKey] = bucket
     end
     bucket[object] = property
+end
+
+function UI:_tween(object, duration, properties, style, direction)
+    return tween(object, duration, properties, style, direction, self)
 end
 
 function UI:_applyThemeBucket(themeKey, color)
@@ -1281,6 +1344,7 @@ function UI:addPage(titleOrOptions, icon)
     end
 
     local pageBuilder = type(options.builder) == "function" and options.builder or nil
+    local isLazy = pageBuilder ~= nil and options.eager ~= true
     local page = setmetatable({
         library = self,
         title = title,
@@ -1288,9 +1352,36 @@ function UI:addPage(titleOrOptions, icon)
         _explicitIcon = explicitIcon,
         sections = {},
         _destroyed = false,
-        _lazyBuilder = nil,
-        _built = true,
+        _lazyBuilder = isLazy and pageBuilder or nil,
+        _built = not isLazy,
     }, Page)
+
+    function page:_ensureBuilt()
+        if self._built or self._destroyed or not self._lazyBuilder then
+            return true
+        end
+        local builder = self._lazyBuilder
+        self._lazyBuilder = nil
+        self._built = true
+        local ui = self.library
+        if ui then ui:BeginBatch() end
+        local ok, err = pcall(builder, self)
+        if ui then ui:EndBatch() end
+        if not ok then
+            warn("[Venyx FastBoot] Lazy page build failed (" .. tostring(self.title) .. "): " .. tostring(err))
+        end
+        -- Apply any pending config values targeting flags registered on this newly built page
+        if ui and ui._pendingConfig and next(ui._pendingConfig) then
+            for flag, value in pairs(ui._pendingConfig) do
+                local ctrl = ui._controls[flag]
+                if ctrl and ctrl.Set then
+                    pcall(ctrl.Set, value)
+                    ui._pendingConfig[flag] = nil
+                end
+            end
+        end
+        return ok
+    end
 
     local nav = create("TextButton", self._nav, {
         Name = "Page_" .. title,
@@ -1543,6 +1634,11 @@ function UI:SelectPage(pageOrTitle)
         previous.container.Visible = false
     end
 
+    -- [OPT:FASTBOOT] Build lazy page only on first open, cache forever after.
+    if not selected._built and selected._ensureBuilt then
+        selected:_ensureBuilt()
+    end
+
     selected.container.Visible = true
     if selected.lastPosition then
         selected.container.CanvasPosition = Vector2.new(0, selected.lastPosition)
@@ -1563,6 +1659,9 @@ function UI:SelectPage(pageOrTitle)
         end
     end
     selected:_flushResize()
+    if not self._firstPageTime then
+        self._firstPageTime = os.clock() - (self._initStartClock or os.clock())
+    end
     return true
 end
 
@@ -1673,6 +1772,515 @@ function Page:addSection(titleOrOptions)
     else
         outer.ImageTransparency = 1
     end
+
+    -- [OPT:FASTBOOT][OPT:VIRTUAL] Virtualized Control Renderer (5,000+ controls, O(log N) binary search, row recycling)
+    if options.virtualized == true then
+        section._isVirtualized = true
+        section._vItems = {}
+        section._vTotalHeight = 0
+        section._vGap = tonumber(options.padding) or 4
+        section._vViewportHeight = math.max(120, tonumber(options.viewportHeight or options.height) or 280)
+        section._vPool = {}
+        section._vActive = {}
+        section._vActiveCount = 0
+        section._vUpdateQueued = false
+
+        local vpFrame = create("ScrollingFrame", content, {
+            Name = "VirtualViewport",
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Size = UDim2.new(1, 0, 0, section._vViewportHeight),
+            CanvasSize = UDim2.new(0, 0, 0, 0),
+            ScrollBarThickness = 3,
+            ScrollBarImageColor3 = self.library.Theme.LightContrast,
+            ClipsDescendants = true,
+            LayoutOrder = 1,
+            ZIndex = 2,
+        })
+        self.library:_bindTheme(vpFrame, "ScrollBarImageColor3", "LightContrast")
+        section._vViewport = vpFrame
+
+        local ui = self.library
+        ui._virtualSections = ui._virtualSections or {}
+        ui._virtualSections[section] = true
+
+        local function defaultHeightForKind(kind)
+            if kind == "label" then return 22
+            elseif kind == "slider" then return 46
+            elseif kind == "dropdown" then return 34
+            else return 30 end
+        end
+
+        local function findFirstVisible(items, targetY)
+            local lo, hi, ans = 1, #items, #items + 1
+            while lo <= hi do
+                local mid = math.floor((lo + hi) * 0.5)
+                local it = items[mid]
+                if (it.yOffset + it.height) >= targetY then
+                    ans = mid
+                    hi = mid - 1
+                else
+                    lo = mid + 1
+                end
+            end
+            return ans
+        end
+
+        local function createVirtualRow()
+            local row = create("ImageButton", vpFrame, {
+                Name = "VRow",
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                AutoButtonColor = false,
+                Visible = false,
+                Size = UDim2.new(1, -6, 0, 30),
+                Image = VENYX_MODULE_IMAGE,
+                ImageColor3 = ui.Theme.DarkContrast,
+                ScaleType = Enum.ScaleType.Slice,
+                SliceCenter = VENYX_MODULE_SLICE,
+                ClipsDescendants = true,
+                ZIndex = 3,
+            })
+            ui:_bindTheme(row, "ImageColor3", "DarkContrast")
+            local stroke = create("UIStroke", row, {
+                Name = "FlashStroke",
+                Color = Color3.fromRGB(72, 224, 128),
+                Thickness = 1.2,
+                Transparency = 1,
+                ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+            })
+            local titleLbl = makeText(row, "", 12, ui.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
+            titleLbl.Name = "Title"
+            titleLbl.AnchorPoint = Vector2.new(0, 0.5)
+            titleLbl.Position = UDim2.new(0, 10, 0.5, 0)
+            titleLbl.Size = UDim2.new(1, -110, 1, 0)
+            titleLbl.TextTruncate = Enum.TextTruncate.AtEnd
+            titleLbl.ZIndex = 4
+            ui:_bindTheme(titleLbl, "TextColor3", "TextColor")
+
+            -- Toggle visual (Classic Venyx pill + knob)
+            local toggleOuter = create("ImageLabel", row, {
+                Name = "ToggleTrack",
+                AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.new(1, -10, 0.5, 0),
+                Size = UDim2.new(0, 42, 0, 16),
+                BackgroundTransparency = 1,
+                Image = VENYX_MODULE_IMAGE,
+                ImageColor3 = ui.Theme.LightContrast,
+                ScaleType = Enum.ScaleType.Slice,
+                SliceCenter = VENYX_MODULE_SLICE,
+                Visible = false,
+                ZIndex = 4,
+            })
+            local toggleKnob = create("ImageLabel", toggleOuter, {
+                Name = "Knob",
+                AnchorPoint = Vector2.new(0, 0.5),
+                Position = UDim2.new(0, 2, 0.5, 0),
+                Size = UDim2.new(0, 16, 0, 12),
+                BackgroundTransparency = 1,
+                Image = VENYX_MODULE_IMAGE,
+                ImageColor3 = Color3.fromRGB(255, 255, 255),
+                ScaleType = Enum.ScaleType.Slice,
+                SliceCenter = VENYX_MODULE_SLICE,
+                ZIndex = 5,
+            })
+
+            -- Value badge / Dropdown button text
+            local valueLbl = makeText(row, "", 11, ui.Theme.TextColor, Enum.Font.GothamSemibold, Enum.TextXAlignment.Right)
+            valueLbl.Name = "ValueLabel"
+            valueLbl.AnchorPoint = Vector2.new(1, 0.5)
+            valueLbl.Position = UDim2.new(1, -10, 0.5, 0)
+            valueLbl.Size = UDim2.new(0, 100, 0, 20)
+            valueLbl.TextTruncate = Enum.TextTruncate.AtEnd
+            valueLbl.Visible = false
+            valueLbl.ZIndex = 4
+            ui:_bindTheme(valueLbl, "TextColor3", "TextColor")
+
+            -- Slider track + fill
+            local sliderTrack = create("ImageLabel", row, {
+                Name = "SliderTrack",
+                Position = UDim2.new(0, 10, 1, -14),
+                Size = UDim2.new(1, -20, 0, 6),
+                BackgroundTransparency = 1,
+                Image = VENYX_MODULE_IMAGE,
+                ImageColor3 = ui.Theme.LightContrast,
+                ScaleType = Enum.ScaleType.Slice,
+                SliceCenter = VENYX_MODULE_SLICE,
+                Visible = false,
+                ZIndex = 4,
+            })
+            local sliderFill = create("ImageLabel", sliderTrack, {
+                Name = "Fill",
+                Size = UDim2.new(0, 0, 1, 0),
+                BackgroundTransparency = 1,
+                Image = VENYX_MODULE_IMAGE,
+                ImageColor3 = ui.Theme.ModernAccent,
+                ScaleType = Enum.ScaleType.Slice,
+                SliceCenter = VENYX_MODULE_SLICE,
+                ZIndex = 5,
+            })
+            ui:_bindTheme(sliderFill, "ImageColor3", "ModernAccent")
+
+            -- Textbox pill (AnchorPoint (1,0.5) paired with Position (1,-10,0.5,0))
+            local tbBg = create("ImageLabel", row, {
+                Name = "TextboxPill",
+                AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.new(1, -10, 0.5, 0),
+                Size = UDim2.new(0, 110, 0, 18),
+                BackgroundTransparency = 1,
+                Image = VENYX_MODULE_IMAGE,
+                ImageColor3 = ui.Theme.LightContrast,
+                ScaleType = Enum.ScaleType.Slice,
+                SliceCenter = VENYX_MODULE_SLICE,
+                Visible = false,
+                ZIndex = 4,
+            })
+            local tbInput = create("TextBox", tbBg, {
+                Name = "Input",
+                BackgroundTransparency = 1,
+                Size = UDim2.new(1, -10, 1, 0),
+                Position = UDim2.new(0, 5, 0, 0),
+                ClearTextOnFocus = false,
+                Font = Enum.Font.Gotham,
+                Text = "",
+                TextColor3 = ui.Theme.TextColor,
+                TextSize = 11,
+                TextTruncate = Enum.TextTruncate.AtEnd,
+                ZIndex = 5,
+            })
+            ui:_bindTheme(tbInput, "TextColor3", "TextColor")
+
+            local slot = {
+                row = row,
+                stroke = stroke,
+                title = titleLbl,
+                toggleOuter = toggleOuter,
+                toggleKnob = toggleKnob,
+                valueLbl = valueLbl,
+                sliderTrack = sliderTrack,
+                sliderFill = sliderFill,
+                tbBg = tbBg,
+                tbInput = tbInput,
+                item = nil,
+                _dragging = false,
+                _conns = {},
+            }
+
+            -- Single persistent Activated handler reads slot.item dynamically (zero connect/disconnect on recycle!)
+            ui:_connect(row.Activated, function()
+                local it = slot.item
+                if not it or ui._destroyed then return end
+                if it.kind == "toggle" then
+                    it.value = not (it.value == true)
+                    local on = it.value == true
+                    tween(toggleKnob, 0.12, {
+                        Position = on and UDim2.new(1, -18, 0.5, 0) or UDim2.new(0, 2, 0.5, 0),
+                        ImageColor3 = on and Color3.fromRGB(72, 224, 128) or Color3.fromRGB(255, 255, 255),
+                    }, nil, nil, ui)
+                    if it.flag then ui:SetState(it.flag, it.value, true) end
+                    safeCall(it.callback, it.value)
+                elseif it.kind == "button" then
+                    stroke.Transparency = 0
+                    tween(stroke, 0.35, { Transparency = 1 }, nil, nil, ui)
+                    safeCall(it.callback)
+                elseif it.kind == "dropdown" then
+                    local list = it.list or {}
+                    if #list > 0 then
+                        local curIdx = 0
+                        for idx = 1, #list do
+                            if list[idx] == it.value then curIdx = idx break end
+                        end
+                        local nextIdx = (curIdx % #list) + 1
+                        it.value = list[nextIdx]
+                        valueLbl.Text = tostring(it.value) .. " ▾"
+                        if it.flag then ui:SetState(it.flag, it.value, true) end
+                        safeCall(it.callback, it.value)
+                    end
+                end
+            end)
+
+            ui:_connect(tbInput.FocusLost, function()
+                local it = slot.item
+                if not it or it.kind ~= "textbox" or ui._destroyed then return end
+                if it.value ~= tbInput.Text then
+                    it.value = tbInput.Text
+                    if it.flag then ui:SetState(it.flag, it.value, true) end
+                    safeCall(it.callback, it.value)
+                end
+            end)
+
+            ui:_connect(row.InputBegan, function(inp)
+                local it = slot.item
+                if not it or it.kind ~= "slider" or ui._destroyed then return end
+                if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+                    local function applyX(px)
+                        local absPos = sliderTrack.AbsolutePosition.X
+                        local absW = math.max(1, sliderTrack.AbsoluteSize.X)
+                        local alpha = math.clamp((px - absPos) / absW, 0, 1)
+                        local raw = it.min + (it.max - it.min) * alpha
+                        local val = math.floor(raw / it.step + 0.5) * it.step
+                        val = math.clamp(val, it.min, it.max)
+                        it.value = val
+                        sliderFill.Size = UDim2.new(alpha, 0, 1, 0)
+                        valueLbl.Text = tostring(val)
+                        if it.flag then ui:SetState(it.flag, val, true) end
+                        safeCall(it.callback, val)
+                    end
+                    applyX(inp.Position.X)
+                    local moveConn, endConn
+                    moveConn = ui:_connect(UserInputService.InputChanged, function(mInp)
+                        if not slot.item or slot.item ~= it then
+                            if moveConn then ui:_disconnectTracked(moveConn); moveConn = nil end
+                            if endConn then ui:_disconnectTracked(endConn); endConn = nil end
+                            return
+                        end
+                        if mInp.UserInputType == Enum.UserInputType.MouseMovement or mInp.UserInputType == Enum.UserInputType.Touch then
+                            applyX(mInp.Position.X)
+                        end
+                    end)
+                    endConn = ui:_connect(UserInputService.InputEnded, function(eInp)
+                        if eInp.UserInputType == Enum.UserInputType.MouseButton1 or eInp.UserInputType == Enum.UserInputType.Touch then
+                            if moveConn then ui:_disconnectTracked(moveConn); moveConn = nil end
+                            if endConn then ui:_disconnectTracked(endConn); endConn = nil end
+                        end
+                    end)
+                end
+            end)
+
+            return slot
+        end
+
+        local function bindSlot(slot, it)
+            slot.item = nil -- Prevent accidental callbacks during state reset!
+            slot.row.Position = UDim2.new(0, 0, 0, it.yOffset)
+            slot.row.Size = UDim2.new(1, -6, 0, it.height)
+            slot.row.Visible = true
+            slot.stroke.Transparency = 1
+            slot.title.Text = tostring(it.title or "")
+            slot.toggleOuter.Visible = false
+            slot.valueLbl.Visible = false
+            slot.sliderTrack.Visible = false
+            slot.tbBg.Visible = false
+
+            if it.kind == "label" then
+                slot.row.ImageTransparency = 1
+                slot.title.Size = UDim2.new(1, -20, 1, 0)
+                slot.title.Position = UDim2.new(0, 10, 0.5, 0)
+                slot.title.TextXAlignment = Enum.TextXAlignment.Left
+            elseif it.kind == "button" then
+                slot.row.ImageTransparency = 0
+                slot.title.Size = UDim2.new(1, -20, 1, 0)
+                slot.title.Position = UDim2.new(0, 10, 0.5, 0)
+                slot.title.TextXAlignment = Enum.TextXAlignment.Center
+            elseif it.kind == "toggle" then
+                slot.row.ImageTransparency = 0
+                slot.title.Size = UDim2.new(1, -72, 1, 0)
+                slot.title.Position = UDim2.new(0, 10, 0.5, 0)
+                slot.title.TextXAlignment = Enum.TextXAlignment.Left
+                slot.toggleOuter.Visible = true
+                local on = it.value == true
+                slot.toggleKnob.Position = on and UDim2.new(1, -18, 0.5, 0) or UDim2.new(0, 2, 0.5, 0)
+                slot.toggleKnob.ImageColor3 = on and Color3.fromRGB(72, 224, 128) or Color3.fromRGB(255, 255, 255)
+            elseif it.kind == "slider" then
+                slot.row.ImageTransparency = 0
+                slot.title.Size = UDim2.new(1, -80, 0, 20)
+                slot.title.Position = UDim2.new(0, 10, 0, 12)
+                slot.title.TextXAlignment = Enum.TextXAlignment.Left
+                slot.valueLbl.Visible = true
+                slot.valueLbl.Position = UDim2.new(1, -10, 0, 12)
+                slot.valueLbl.Text = tostring(it.value)
+                slot.sliderTrack.Visible = true
+                local span = math.max(0.0001, it.max - it.min)
+                local alpha = math.clamp((tonumber(it.value) - it.min) / span, 0, 1)
+                slot.sliderFill.Size = UDim2.new(alpha, 0, 1, 0)
+            elseif it.kind == "textbox" then
+                slot.row.ImageTransparency = 0
+                slot.title.Size = UDim2.new(1, -135, 1, 0)
+                slot.title.Position = UDim2.new(0, 10, 0.5, 0)
+                slot.title.TextXAlignment = Enum.TextXAlignment.Left
+                slot.tbBg.Visible = true
+                slot.tbInput.Text = tostring(it.value or "")
+            elseif it.kind == "dropdown" then
+                slot.row.ImageTransparency = 0
+                slot.title.Size = UDim2.new(1, -125, 1, 0)
+                slot.title.Position = UDim2.new(0, 10, 0.5, 0)
+                slot.title.TextXAlignment = Enum.TextXAlignment.Left
+                slot.valueLbl.Visible = true
+                slot.valueLbl.Position = UDim2.new(1, -10, 0.5, 0)
+                slot.valueLbl.Text = tostring(it.value or "Select") .. " ▾"
+            end
+            slot.item = it
+        end
+
+        function section:_refreshVirtual()
+            self._vUpdateQueued = false
+            if self._destroyed or not self._vViewport or not self._vViewport.Parent then return end
+            local items = self._vItems
+            local count = #items
+            local vpH = self._vViewportHeight
+            local scrollY = self._vViewport.CanvasPosition.Y
+            local overscan = (ui._virtualOverscan or 3) * 34
+            local minY = math.max(0, scrollY - overscan)
+            local maxY = scrollY + vpH + overscan
+
+            local first = findFirstVisible(items, minY)
+            local needed = {}
+            for i = first, count do
+                local it = items[i]
+                if it.yOffset > maxY then break end
+                needed[i] = true
+            end
+
+            -- Recycle slots that scrolled out of range
+            for idx, slot in pairs(self._vActive) do
+                if not needed[idx] then
+                    slot.item = nil
+                    slot.row.Visible = false
+                    self._vPool[#self._vPool + 1] = slot
+                    self._vActive[idx] = nil
+                    self._vActiveCount -= 1
+                end
+            end
+
+            -- Bind needed slots from pool or allocate new row once
+            for idx in pairs(needed) do
+                if not self._vActive[idx] then
+                    local slot = table.remove(self._vPool) or createVirtualRow()
+                    self._vActive[idx] = slot
+                    self._vActiveCount += 1
+                    bindSlot(slot, items[idx])
+                end
+            end
+        end
+
+        function section:_queueVirtualRefresh()
+            if self._vUpdateQueued then return end
+            self._vUpdateQueued = true
+            task.defer(function()
+                if not self._destroyed then self:_refreshVirtual() end
+            end)
+        end
+
+        function section:_addVirtualItem(kind, titleOrOpts, extra)
+            local titleStr, opts = normalizeTitle(titleOrOpts, kind:gsub("^%l", string.upper))
+            if type(extra) == "table" then
+                for k, v in pairs(extra) do
+                    if opts[k] == nil then opts[k] = v end
+                end
+            end
+            local h = tonumber(opts.height) or defaultHeightForKind(kind)
+            local y = self._vTotalHeight
+            self._vTotalHeight = y + h + self._vGap
+
+            local val = opts.default
+            if kind == "toggle" then val = opts.default == true
+            elseif kind == "slider" then val = tonumber(opts.default) or tonumber(opts.min) or 0
+            elseif kind == "textbox" then val = tostring(opts.default or "")
+            elseif kind == "dropdown" then
+                local list = opts.list or {}
+                val = opts.default ~= nil and opts.default or list[1]
+            end
+
+            local flag = opts.flag or opts.Flag
+            if flag and ui._pendingConfig and ui._pendingConfig[flag] ~= nil then
+                val = ui._pendingConfig[flag]
+                ui._pendingConfig[flag] = nil
+            end
+
+            local item = {
+                id = #self._vItems + 1,
+                kind = kind,
+                title = titleStr,
+                value = val,
+                flag = flag,
+                callback = opts.callback or opts.Callback,
+                min = tonumber(opts.min) or 0,
+                max = tonumber(opts.max) or 100,
+                step = tonumber(opts.step) or 1,
+                list = opts.list or opts.options or {},
+                height = h,
+                yOffset = y,
+            }
+            self._vItems[#self._vItems + 1] = item
+            vpFrame.CanvasSize = UDim2.new(0, 0, 0, math.max(0, self._vTotalHeight - self._vGap))
+
+            local handle = {
+                Section = self,
+                Options = opts,
+                Kind = kind,
+                ConfigKey = flag,
+                Get = function() return item.value end,
+                Set = function(_, newVal, silent)
+                    item.value = newVal
+                    if flag then ui:SetState(flag, newVal, true) end
+                    local slot = self._vActive[item.id]
+                    if slot then bindSlot(slot, item) end
+                    if not silent then safeCall(item.callback, newVal) end
+                end,
+            }
+            item._handle = handle
+            if flag then
+                ui._controls[flag] = handle
+                ui:SetState(flag, val, true)
+            else
+                ui._controlIndex += 1
+                ui._controls["__v_" .. tostring(ui._controlIndex)] = handle
+            end
+            self._handles[#self._handles + 1] = handle
+            self:_queueVirtualRefresh()
+            return handle
+        end
+
+        function section:addToggle(t, d, cb)
+            local opts = type(t) == "table" and t or { title = t, default = d, callback = cb }
+            return self:_addVirtualItem("toggle", opts)
+        end
+        function section:addButton(t, cb)
+            local opts = type(t) == "table" and t or { title = t, callback = cb }
+            return self:_addVirtualItem("button", opts)
+        end
+        function section:addLabel(t)
+            local opts = type(t) == "table" and t or { title = t }
+            return self:_addVirtualItem("label", opts)
+        end
+        function section:addSlider(t, d, mn, mx, cb)
+            local opts = type(t) == "table" and t or { title = t, default = d, min = mn, max = mx, callback = cb }
+            return self:_addVirtualItem("slider", opts)
+        end
+        function section:addTextbox(t, d, cb)
+            local opts = type(t) == "table" and t or { title = t, default = d, callback = cb }
+            return self:_addVirtualItem("textbox", opts)
+        end
+        function section:addDropdown(t, list, d, cb)
+            local opts = type(t) == "table" and t or { title = t, list = list, default = d, callback = cb }
+            return self:_addVirtualItem("dropdown", opts)
+        end
+        section.AddToggle = section.addToggle
+        section.AddButton = section.addButton
+        section.AddLabel = section.addLabel
+        section.AddSlider = section.addSlider
+        section.AddTextbox = section.addTextbox
+        section.AddDropdown = section.addDropdown
+
+        function section:ClearVirtual()
+            for idx, slot in pairs(self._vActive) do
+                slot.item = nil
+                slot.row.Visible = false
+                self._vPool[#self._vPool + 1] = slot
+                self._vActive[idx] = nil
+            end
+            self._vActiveCount = 0
+            table.clear(self._vItems)
+            self._vTotalHeight = 0
+            vpFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+            vpFrame.CanvasPosition = Vector2.new(0, 0)
+        end
+
+        ui:_connect(vpFrame:GetPropertyChangedSignal("CanvasPosition"), function()
+            if not self._destroyed then self:_queueVirtualRefresh() end
+        end)
+    end
+
     section:Resize()
     self.library:_connect(layout:GetPropertyChangedSignal("AbsoluteContentSize"), function()
         if not section._destroyed then
@@ -3703,9 +4311,11 @@ function UI:EnableMobileSupport(enabled)
             return
         end
         local viewport = camera.ViewportSize
-        local scaleX = (viewport.X - 20) / 511
-        local scaleY = (viewport.Y - 20) / 428
-        self._scale.Scale = math.clamp(math.min(1, scaleX, scaleY), 0.5, 1)
+        local padX = viewport.X < 420 and 8 or 20
+        local padY = viewport.Y < 360 and 8 or 20
+        local scaleX = math.max(0.1, viewport.X - padX) / 511
+        local scaleY = math.max(0.1, viewport.Y - padY) / 428
+        self._scale.Scale = math.clamp(math.min(1, scaleX, scaleY), 0.45, 1)
         if viewport.X < 620 or viewport.Y < 500 then
             self._main.AnchorPoint = Vector2.new(0.5, 0.5)
             if not self._collapsed then self._main.Position = UDim2.fromScale(0.5, 0.5) end
@@ -3927,6 +4537,7 @@ function UI:Notify(options, text, duration)
 end
 
 function UI:Confirm(title, message, callback)
+    self._overlays = self._overlays or {}
     local overlay = create("Frame", self._gui, {
         Name = "VenyxConfirmOverlay",
         BackgroundColor3 = Color3.new(0, 0, 0),
@@ -3979,11 +4590,15 @@ function UI:Confirm(title, message, callback)
         caption.ZIndex = 53
         self:_bindTheme(button, "ImageColor3", "DarkContrast")
         self:_bindTheme(caption, "TextColor3", "TextColor")
-        button.Activated:Connect(function()
-            overlay:Destroy()
+        local conn
+        conn = self:_connect(button.Activated, function()
+            if self._overlays then self._overlays[overlay] = nil end
+            if overlay and overlay.Parent then overlay:Destroy() end
             safeCall(callback, accepted)
         end)
+        return conn
     end
+    self._overlays[overlay] = true
     makeChoice("Confirm", 14, true)
     makeChoice("Cancel", 170, false)
     return overlay
@@ -4168,6 +4783,18 @@ function UI:Destroy()
         pcall(self._activeNotification)
         self._activeNotification = nil
     end
+    if self._chunkTasks then
+        for taskHandle in pairs(self._chunkTasks) do
+            pcall(function() taskHandle:Cancel() end)
+        end
+        table.clear(self._chunkTasks)
+    end
+    if self._overlays then
+        for ov in pairs(self._overlays) do
+            pcall(function() if ov and ov.Parent then ov:Destroy() end end)
+        end
+        table.clear(self._overlays)
+    end
     -- [OPT:MEMORY] Disconnect every tracked connection in hash set and release all registries.
     for connection in pairs(self._connections) do
         pcall(function() connection:Disconnect() end)
@@ -4215,11 +4842,40 @@ function UI:SetLowGpu(enabled)
     return self._lowGpu
 end
 
--- [OPT:GPU] Runtime Reduced Motion toggle (snaps tweens immediately with 0 TweenService load).
+-- [OPT:FASTBOOT][OPT:GPU] Per-UI Reduced Motion toggle (does NOT leak to other UI instances).
 function UI:SetReducedMotion(enabled)
     self._reducedMotion = enabled == true
-    GLOBAL_REDUCED_MOTION = self._reducedMotion
     return self._reducedMotion
+end
+
+-- [OPT:FASTBOOT] Adaptive Performance Mode: "Normal" | "Performance" | "Ultra"
+function UI:SetPerformanceMode(mode)
+    local m = tostring(mode or "Normal")
+    local lower = m:lower()
+    if lower == "ultra" then
+        self._performanceMode = "Ultra"
+        self:SetLowGpu(true)
+        self:SetReducedMotion(true)
+        self._frameBudgetMs = 8
+        self._virtualOverscan = 2
+    elseif lower == "performance" or lower == "perf" then
+        self._performanceMode = "Performance"
+        self:SetLowGpu(true)
+        self:SetReducedMotion(false)
+        self._frameBudgetMs = 6
+        self._virtualOverscan = 3
+    else
+        self._performanceMode = "Normal"
+        self:SetLowGpu(false)
+        self:SetReducedMotion(false)
+        self._frameBudgetMs = 4
+        self._virtualOverscan = 4
+    end
+    return self._performanceMode
+end
+
+function UI:GetPerformanceMode()
+    return self._performanceMode or "Normal"
 end
 
 -- [OPT:SCALE] Batch control creation for massive hubs (100-1000+ controls).
@@ -4246,36 +4902,112 @@ function UI:SetAutoSleep(enabled)
     return self._autoSleep
 end
 
--- Chunked build removed; runs tasks synchronously inside BeginBatch/EndBatch.
-function UI:BuildChunked(tasks, _budgetMs, onDone)
-    if type(tasks) ~= "table" then return false end
-    self:BeginBatch()
-    for i = 1, #tasks do
-        if self._destroyed then break end
-        if type(tasks[i]) == "function" then
-            safeCall(tasks[i], i)
+-- [OPT:FASTBOOT] Genuine Frame-Budgeted Async Builder with per-frame ms budget & cancel handle.
+function UI:BuildChunked(tasks, budgetMs, onDone)
+    if type(tasks) ~= "table" then return nil end
+    local budgetSec = (tonumber(budgetMs) or self._frameBudgetMs or 4) / 1000
+    local cancelled = false
+    local done = false
+    local handle = {
+        Cancel = function() cancelled = true end,
+        cancel = function() cancelled = true end,
+        IsCancelled = function() return cancelled end,
+        IsDone = function() return done end,
+    }
+    self._chunkTasks = self._chunkTasks or {}
+    self._chunkTasks[handle] = true
+
+    local total = #tasks
+    local startedAt = os.clock()
+    task.spawn(function()
+        local frameStart = os.clock()
+        self:BeginBatch()
+        for i = 1, total do
+            if self._destroyed or cancelled then break end
+            if type(tasks[i]) == "function" then
+                safeCall(tasks[i], i)
+            end
+            if i < total and (os.clock() - frameStart) >= budgetSec then
+                self:EndBatch()
+                RunService.Heartbeat:Wait()
+                if self._destroyed or cancelled then
+                    self._chunkTasks[handle] = nil
+                    done = true
+                    return
+                end
+                self:BeginBatch()
+                frameStart = os.clock()
+            end
         end
-    end
-    self:EndBatch()
-    if not self._destroyed and type(onDone) == "function" then
-        safeCall(onDone)
-    end
-    return true
+        self:EndBatch()
+        self._chunkTasks[handle] = nil
+        done = true
+        self._fullBuildTime = os.clock() - startedAt
+        if not self._destroyed and not cancelled and type(onDone) == "function" then
+            safeCall(onDone, self._fullBuildTime)
+        end
+    end)
+    return handle
 end
 
--- [OPT:IO] Cache-first async background asset preloader (never blocks startup).
-function UI:PreloadAssetsAsync(assetMap, onDone)
+-- [OPT:FASTBOOT][OPT:IO] Cache-first async asset preloader that waits for ALL downloads (or timeout).
+function UI:PreloadAssetsAsync(assetMap, onDone, timeoutSeconds)
     if type(assetMap) ~= "table" then return false end
-    task.spawn(function()
-        for key, url in pairs(assetMap) do
-            if self._destroyed then break end
-            resolveAssetAsync(tostring(key), url)
+    local entries = {}
+    for key, url in pairs(assetMap) do
+        entries[#entries + 1] = { key = tostring(key), url = url }
+    end
+    local total = #entries
+    if total == 0 then
+        if not self._destroyed and type(onDone) == "function" then
+            safeCall(onDone, { total = 0, loaded = 0, failed = 0, timedOut = false })
         end
+        return true
+    end
+    local timeout = tonumber(timeoutSeconds) or 8
+    local remaining = total
+    local loaded = 0
+    local failed = 0
+    local finished = false
+
+    local function finalize(timedOut)
+        if finished then return end
+        finished = true
         if type(getgenv) == "function" then
             pcall(function() getgenv()._venyxAssetCached = true end)
         end
         if not self._destroyed and type(onDone) == "function" then
-            safeCall(onDone)
+            safeCall(onDone, {
+                total = total,
+                loaded = loaded,
+                failed = failed,
+                timedOut = timedOut == true,
+            })
+        end
+    end
+
+    task.spawn(function()
+        local deadline = os.clock() + timeout
+        for i = 1, total do
+            if self._destroyed then break end
+            local entry = entries[i]
+            resolveAssetAsync(entry.key, entry.url, nil, nil, function(uri)
+                if uri then loaded += 1 else failed += 1 end
+                remaining -= 1
+                if remaining <= 0 then
+                    finalize(false)
+                end
+            end)
+        end
+        while not finished and remaining > 0 and not self._destroyed do
+            if os.clock() >= deadline then
+                finalize(true)
+                break
+            end
+            task.wait(0.05)
+        end
+        if remaining <= 0 and not finished then
+            finalize(false)
         end
     end)
     return true
@@ -4345,6 +5077,7 @@ function UI:ToggleMinimise()
         self._maximised = false
         if self._maxBtn then self._maxBtn.Text = "□" end
         self._preMinSize = self._main.Size
+        self._preMinPos = self._main.Position
         self._main.ClipsDescendants = true
         tween(self._main, 0.2, { Size = UDim2.new(0, self._main.Size.X.Offset, 0, 48) })
     else
@@ -4357,20 +5090,26 @@ end
 -- [OPT:UX] ToggleMaximise: expands window to fit viewport (or restores 511x428 Classic size).
 function UI:ToggleMaximise()
     if self._destroyed or not self._main then return false end
+    local wasMinimised = self._minimised == true
     self._maximised = not self._maximised
-    if self._minimised then
+    if wasMinimised then
         self._minimised = false
         self._main.ClipsDescendants = false
     end
     if self._maximised then
-        self._restoreSize = self._main.Size
-        self._restorePos = self._main.Position
+        if wasMinimised then
+            self._restoreSize = self._preMinSize or UDim2.new(0, 511, 0, 428)
+            self._restorePos = self._preMinPos or self._expandedPosition
+        else
+            self._restoreSize = self._main.Size
+            self._restorePos = self._main.Position
+        end
         local cam = Workspace.CurrentCamera
         local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-        local targetW = math.max(511, math.floor(vp.X * 0.86))
-        local targetH = math.max(428, math.floor(vp.Y * 0.84))
-        local targetX = math.floor((vp.X - targetW) * 0.5)
-        local targetY = math.floor((vp.Y - targetH) * 0.5)
+        local targetW = math.clamp(math.floor(vp.X * 0.86), math.min(511, math.floor(vp.X - 16)), math.floor(vp.X - 8))
+        local targetH = math.clamp(math.floor(vp.Y * 0.84), math.min(428, math.floor(vp.Y - 16)), math.floor(vp.Y - 8))
+        local targetX = math.max(0, math.floor((vp.X - targetW) * 0.5))
+        local targetY = math.max(0, math.floor((vp.Y - targetH) * 0.5))
         if self._maxBtn then self._maxBtn.Text = "❐" end
         tween(self._main, 0.2, {
             Size = UDim2.new(0, targetW, 0, targetH),
@@ -5084,26 +5823,34 @@ function UI:SetStatusBar(enabled)
         local timeLbl = makeStatLabel(os.date("%H:%M:%S"), self.Theme.TextColor, 7, Enum.Font.Gotham)
         self:_bindTheme(timeLbl, "TextColor3", "TextColor")
 
-        -- Draggable status pill (lazy InputChanged/InputEnded only while dragging? lightweight direct drag)
-        local dragBtn = false
-        local dStart, sPos
+        -- [OPT:INPUT][OPT:FASTBOOT] Lazy drag bindings: InputChanged/InputEnded exist ONLY while dragging!
+        local dragMoveConn, dragEndConn
+        local function stopPillDrag()
+            if dragMoveConn then
+                self:_disconnectTracked(dragMoveConn)
+                dragMoveConn = nil
+            end
+            if dragEndConn then
+                self:_disconnectTracked(dragEndConn)
+                dragEndConn = nil
+            end
+        end
         self:_connect(pill.InputBegan, function(inp)
             if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-                dragBtn = true
-                dStart = inp.Position
-                sPos = pill.Position
-            end
-        end)
-        self:_connect(UserInputService.InputChanged, function(inp)
-            if not dragBtn then return end
-            if inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch then
-                local delta = inp.Position - dStart
-                pill.Position = UDim2.new(sPos.X.Scale, sPos.X.Offset + delta.X, sPos.Y.Scale, sPos.Y.Offset + delta.Y)
-            end
-        end)
-        self:_connect(UserInputService.InputEnded, function(inp)
-            if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-                dragBtn = false
+                stopPillDrag()
+                local dStart = inp.Position
+                local sPos = pill.Position
+                dragMoveConn = self:_connect(UserInputService.InputChanged, function(moveInp)
+                    if moveInp.UserInputType == Enum.UserInputType.MouseMovement or moveInp.UserInputType == Enum.UserInputType.Touch then
+                        local delta = moveInp.Position - dStart
+                        pill.Position = UDim2.new(sPos.X.Scale, sPos.X.Offset + delta.X, sPos.Y.Scale, sPos.Y.Offset + delta.Y)
+                    end
+                end)
+                dragEndConn = self:_connect(UserInputService.InputEnded, function(endInp)
+                    if endInp.UserInputType == Enum.UserInputType.MouseButton1 or endInp.UserInputType == Enum.UserInputType.Touch then
+                        stopPillDrag()
+                    end
+                end)
             end
         end)
 
@@ -5154,6 +5901,7 @@ end
 
 function UI:GetPerfStats()
     local connCount, themeCount, controlCount, keyMapKeys, tweenCount, dirtySections = 0, 0, 0, 0, 0, 0
+    local activeVirtualRows, pooledVirtualRows, virtualRegistered = 0, 0, 0
     for _ in pairs(self._connections) do connCount += 1 end
     for _ in pairs(self._themeObjects) do themeCount += 1 end
     for _ in pairs(self._controls) do controlCount += 1 end
@@ -5162,6 +5910,11 @@ function UI:GetPerfStats()
     for _, page in ipairs(self.pages) do
         for _, sec in ipairs(page.sections) do
             if sec._dirtyResize then dirtySections += 1 end
+            if sec._isVirtualized then
+                virtualRegistered += #(sec._vItems or {})
+                activeVirtualRows += (sec._vActiveCount or 0)
+                pooledVirtualRows += #(sec._vPool or {})
+            end
         end
     end
     local lazyPending, pendingCfg = 0, 0
@@ -5169,7 +5922,28 @@ function UI:GetPerfStats()
         if not page._built then lazyPending += 1 end
     end
     for _ in pairs(self._pendingConfig) do pendingCfg += 1 end
+    local instanceCount = 0
+    if self._gui and self._gui.Parent then
+        local ok, desc = pcall(function() return #self._gui:GetDescendants() end)
+        if ok and type(desc) == "number" then instanceCount = desc end
+    end
     return {
+        -- FastBoot 3.1.0 benchmark fields
+        SourceBytes = self._sourceBytes or Venyx.SourceBytes or 0,
+        InitTime = self._initTime or 0,
+        FirstPaintTime = self._firstPaintTime or 0,
+        FirstPageTime = self._firstPageTime or 0,
+        FullBuildTime = self._fullBuildTime or 0,
+        InstanceCount = instanceCount,
+        ActiveVirtualRows = activeVirtualRows,
+        RecycledInstanceCount = pooledVirtualRows,
+        RegisteredControls = controlCount,
+        VirtualizedControls = virtualRegistered,
+        ActiveConnections = connCount,
+        AssetCacheHits = ASSET_CACHE_HITS,
+        AssetCacheMisses = ASSET_CACHE_MISSES,
+        PerformanceMode = self._performanceMode or "Normal",
+        -- Legacy fields preserved
         activeConnections = connCount,
         activeKeybinds = #self._keybinds,
         keybindMapKeys = keyMapKeys,
@@ -5203,7 +5977,11 @@ function Venyx.new(options)
     if teardownEnabled and typeof(globalEnv._venyxTeardownEvent) == "Instance" then
         pcall(function() globalEnv._venyxTeardownEvent:Fire() end)
     end
+    local initStartClock = os.clock()
     local title = tostring(options.title or "Venyx")
+    local perfMode = tostring(options.performanceMode or "Normal")
+    local perfLower = perfMode:lower()
+    local resolvedMode = perfLower == "ultra" and "Ultra" or ((perfLower == "performance" or perfLower == "perf") and "Performance" or "Normal")
     local self = setmetatable({
         Version = Venyx.Version,
         Theme = table.clone(DEFAULT_THEME),
@@ -5211,6 +5989,18 @@ function Venyx.new(options)
         focusedPage = nil,
         _controls = {},
         _controlIndex = 0,
+        _initStartClock = initStartClock,
+        _initTime = nil,
+        _firstPaintTime = nil,
+        _firstPageTime = nil,
+        _fullBuildTime = 0,
+        _sourceBytes = tonumber(options.sourceBytes or Venyx.SourceBytes) or 0,
+        _performanceMode = resolvedMode,
+        _frameBudgetMs = resolvedMode == "Ultra" and 8 or (resolvedMode == "Performance" and 6 or 4),
+        _virtualOverscan = resolvedMode == "Ultra" and 2 or (resolvedMode == "Performance" and 3 or 4),
+        _chunkTasks = {},
+        _overlays = {},
+        _virtualSections = {},
         _connections = {}, -- [OPT:MEMORY] Hash set { [RBXScriptConnection] = true }
         _themeObjects = setmetatable({}, { __mode = "k" }), -- [OPT:MEMORY] Weak-keyed instance map
         _themeBuckets = {}, -- [OPT:SCALE] Per-key weak buckets for O(K) setTheme()
@@ -5223,7 +6013,7 @@ function Venyx.new(options)
         _keybinds = {},
         _keybindMap = {}, -- [OPT:CPU] O(1) map { [Enum.KeyCode] = { [handle] = true } }
         _waitingKeybind = nil,
-        _tweens = ACTIVE_TWEENS, -- [OPT:MEMORY] Weak-keyed active tweens shared for Destroy() cancel
+        _tweens = setmetatable({}, { __mode = "k" }), -- [OPT:FASTBOOT][OPT:MEMORY] Per-UI weak-keyed active tweens
         _notifications = {}, -- [OPT:MEMORY] Active stacked notifications inside _notificationHost
         _lowGpu = options.lowGpu == true, -- [OPT:GPU] Disables Glow ImageSlices when enabled
         _locale = tostring(options.locale or "en"),
@@ -5305,9 +6095,17 @@ function Venyx.new(options)
     })
     local glow = main.Glow
     self._mainGlow = glow
+    if self._performanceMode == "Ultra" then
+        self._lowGpu = true
+        self._reducedMotion = true
+    elseif self._performanceMode == "Performance" then
+        self._lowGpu = true
+    end
     if self._lowGpu then glow.Visible = false end
     self:_bindTheme(glow, "ImageColor3", "Glow")
-    if self._reducedMotion then GLOBAL_REDUCED_MOTION = true end
+    -- [OPT:FASTBOOT] FirstPaintTime measured right when Window + TopBar + Glow are created
+    self._firstPaintTime = os.clock() - self._initStartClock
+    self._initTime = self._firstPaintTime
 
     local pagesRoot = create("ImageLabel", main, {
         Name = "Pages",
