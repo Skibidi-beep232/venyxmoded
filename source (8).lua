@@ -1,5 +1,5 @@
 --[[
-    Venyx Modded UI Library 3.1.0 - FastBoot & Memory Edition
+    Venyx Modded UI Library 3.2.1 - Classic Plus Design Edition
 
     -- [OPT-ARCHITECTURE] GUIDE FOR FUTURE AI / DEVELOPERS:
     --   Tags used throughout this file:
@@ -57,9 +57,9 @@
 
 local Venyx = {}
 Venyx.__index = Venyx
-Venyx.Version = "3.1.0"
+Venyx.Version = "3.2.1"
 Venyx.Name = "Venyx Modded"
-Venyx.Build = "FastBoot-310-Virtualized"
+Venyx.Build = "ClassicPlus-321-Design"
 Venyx.SourceBytes = 0
 
 local Players = game:GetService("Players")
@@ -71,6 +71,16 @@ local Workspace = game:GetService("Workspace")
 local RunService = game:GetService("RunService")
 local StatsService = game:GetService("Stats")
 
+-- [OPT:DESIGN] Shared layout metrics. Per-window values are copied into UI instances,
+-- so custom sizing does not require global constants or extra render connections.
+local DESIGN_METRICS = {
+    WindowWidth = 620,
+    WindowHeight = 472,
+    SidebarWidth = 148,
+    TopBarHeight = 54,
+    ContentGap = 10,
+}
+
 local UI = {}
 UI.__index = UI
 local Page = {}
@@ -79,13 +89,15 @@ local Section = {}
 Section.__index = Section
 
 local DEFAULT_THEME = {
-    Background = Color3.fromRGB(24, 24, 24),
-    Glow = Color3.fromRGB(0, 0, 0),
-    Accent = Color3.fromRGB(10, 10, 10),
-    LightContrast = Color3.fromRGB(20, 20, 20),
-    DarkContrast = Color3.fromRGB(14, 14, 14),
-    TextColor = Color3.fromRGB(255, 255, 255),
-    ModernAccent = Color3.fromRGB(104, 166, 185),
+    -- Deep graphite surfaces with clearer layer separation.
+    Background = Color3.fromRGB(17, 20, 27),
+    Glow = Color3.fromRGB(4, 10, 22),
+    Accent = Color3.fromRGB(13, 17, 25),
+    LightContrast = Color3.fromRGB(31, 36, 47),
+    DarkContrast = Color3.fromRGB(22, 26, 35),
+    TextColor = Color3.fromRGB(242, 246, 252),
+    -- Electric blue is reserved for active states and small highlights.
+    ModernAccent = Color3.fromRGB(0, 150, 255),
 }
 
 -- [OPT:UX] 6 built-in Classic Venyx-tuned theme presets (applied via O(K) _themeBuckets).
@@ -1557,6 +1569,14 @@ function UI:resetTheme()
     end
 end
 
+-- [OPT:DESIGN] Accent-only shortcut for scripts that want custom branding.
+function UI:SetAccentColor(color)
+    if typeof(color) ~= "Color3" then
+        return false
+    end
+    return self:setTheme("ModernAccent", color)
+end
+
 -- Optional asset slots for a restrained modern layer over the Classic Venyx UI.
 -- GridTexture must be uploaded to Roblox first and passed as an asset ID.
 function UI:_refreshGridTexture()
@@ -1602,7 +1622,7 @@ function UI:_refreshHeaderDecoration()
     local topbar = self._topbar
     if not image or not topbar or not topbar.Parent then
         if self._titleLabel and self._titleLabel.Parent then
-            self._titleLabel.Size = UDim2.new(1, -24, 1, 0)
+            self._titleLabel.Size = UDim2.new(1, -144, 1, 0)
         end
         return false
     end
@@ -1627,7 +1647,7 @@ function UI:_refreshHeaderDecoration()
     self._headerDecoration = decoration
 
     if self._titleLabel and self._titleLabel.Parent then
-        self._titleLabel.Size = UDim2.new(1, -128, 1, 0)
+        self._titleLabel.Size = UDim2.new(1, -156, 1, 0)
     end
     return true
 end
@@ -1843,10 +1863,11 @@ function UI:addPage(titleOrOptions, icon)
 
     local nav = create("TextButton", self._nav, {
         Name = "Page_" .. title,
+        BackgroundColor3 = self.Theme.LightContrast,
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         AutoButtonColor = false,
-        Size = UDim2.new(1, 0, 0, 26),
+        Size = UDim2.new(1, 0, 0, 30),
         Text = "",
         ZIndex = 4,
         LayoutOrder = #self.pages + 1,
@@ -1859,8 +1880,9 @@ function UI:addPage(titleOrOptions, icon)
     local navTitle = makeText(nav, title, 12, self.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
     navTitle.Name = "Title"
     navTitle.AnchorPoint = Vector2.new(0, 0.5)
-    navTitle.Position = UDim2.new(0, 40, 0.5, 0)
-    navTitle.Size = UDim2.new(1, -44, 1, 0)
+    navTitle.Position = UDim2.new(0, 42, 0.5, 0)
+    navTitle.Size = UDim2.new(1, -48, 1, 0)
+    navTitle.TextSize = 12
     navTitle.TextTransparency = 0.65
     navTitle.ZIndex = 5
     self:_bindTheme(navTitle, "TextColor3", "TextColor")
@@ -1872,8 +1894,8 @@ function UI:addPage(titleOrOptions, icon)
         BackgroundColor3 = self.Theme.ModernAccent,
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        Position = UDim2.new(0, 5, 0.5, -7),
-        Size = UDim2.new(0, 2, 0, 14),
+        Position = UDim2.new(0, 6, 0.5, -8),
+        Size = UDim2.new(0, 3, 0, 16),
         ZIndex = 6,
     })
     self:_bindTheme(indicator, "BackgroundColor3", "ModernAccent")
@@ -1901,8 +1923,8 @@ function UI:addPage(titleOrOptions, icon)
         Active = true,
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        Position = UDim2.new(0, 134, 0, 56),
-        Size = UDim2.new(1, -142, 1, -66),
+        Position = UDim2.new(0, self._contentLeft, 0, self._contentTop),
+        Size = UDim2.new(1, -self._contentRight, 1, -self._contentBottom),
         CanvasSize = UDim2.new(0, 0, 0, 0),
         ScrollBarThickness = 3,
         ScrollBarImageColor3 = self.Theme.DarkContrast,
@@ -1912,10 +1934,23 @@ function UI:addPage(titleOrOptions, icon)
     self:_bindTheme(content, "ScrollBarImageColor3", "DarkContrast")
     local list = create("UIListLayout", content, {
         SortOrder = Enum.SortOrder.LayoutOrder,
-        Padding = UDim.new(0, 10),
+        Padding = UDim.new(0, 12),
     })
 
+    -- [OPT:DESIGN] Give the active page a restrained surface highlight and outline.
+    local navStroke = create("UIStroke", nav, {
+        Name = "NavOutline",
+        Color = self.Theme.ModernAccent,
+        Thickness = 1,
+        Transparency = 1,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+    })
+    create("UICorner", nav, { CornerRadius = UDim.new(0, 6) })
+    self:_bindTheme(nav, "BackgroundColor3", "LightContrast")
+    self:_bindTheme(navStroke, "Color", "ModernAccent")
+
     page.button = nav
+    page.navStroke = navStroke
     page.titleLabel = navTitle
     page.iconImage = image
     page.indicator = indicator
@@ -1923,6 +1958,16 @@ function UI:addPage(titleOrOptions, icon)
     page.layout = list
     table.insert(self.pages, page)
 
+    self:_connect(nav.MouseEnter, function()
+        if self.focusedPage ~= page then
+            tween(nav, 0.12, { BackgroundTransparency = 0.88 }, nil, nil, self)
+        end
+    end)
+    self:_connect(nav.MouseLeave, function()
+        if self.focusedPage ~= page then
+            tween(nav, 0.12, { BackgroundTransparency = 1 }, nil, nil, self)
+        end
+    end)
     self:_connect(nav.Activated, function()
         self:SelectPage(page)
     end)
@@ -1962,11 +2007,11 @@ function UI:addPage(titleOrOptions, icon)
         local subPage = self.library:addPage(subOpts)
         subPage._parentPage = self
         subPage.button.LayoutOrder = (self.button.LayoutOrder or 1)
-        local leftPad = subPage.iconImage and subPage.iconImage.Visible and 34 or 18
+        local leftPad = subPage.iconImage and subPage.iconImage.Visible and 36 or 20
         subPage.titleLabel.Position = UDim2.new(0, leftPad, 0.5, 0)
-        subPage.titleLabel.Size = UDim2.new(1, -(leftPad + 6), 1, 0)
+        subPage.titleLabel.Size = UDim2.new(1, -(leftPad + 8), 1, 0)
         subPage.titleLabel.TextSize = 11
-        subPage.button.Size = UDim2.new(1, 0, 0, 22)
+        subPage.button.Size = UDim2.new(1, 0, 0, 26)
         subPage.button.Visible = self._subExpanded
 
         -- Compact child toggle chevron on parent tab button (created once)
@@ -2158,10 +2203,16 @@ function UI:SelectPage(pageOrTitle)
     -- inactive title returns to Gotham with 0.65 transparency.
     for _, page in ipairs(self.pages) do
         local active = page == selected
-        page.titleLabel.TextTransparency = active and 0 or 0.65
-        page.titleLabel.Font = active and Enum.Font.GothamSemibold or Enum.Font.Gotham
+        page.titleLabel.TextTransparency = active and 0 or 0.58
+        page.titleLabel.Font = active and Enum.Font.GothamBold or Enum.Font.Gotham
+        if page.button then
+            tween(page.button, 0.16, { BackgroundTransparency = active and 0.78 or 1 }, nil, nil, self)
+        end
+        if page.navStroke then
+            tween(page.navStroke, 0.16, { Transparency = active and 0.72 or 1 }, nil, nil, self)
+        end
         if page.iconImage then
-            page.iconImage.ImageTransparency = active and 0 or 0.64
+            page.iconImage.ImageTransparency = active and 0 or 0.56
         end
         if page.indicator then
             tween(page.indicator, 0.12, {
@@ -2237,19 +2288,40 @@ function Page:addSection(titleOrOptions)
         ZIndex = 2,
     })
     self.library:_bindTheme(outer, "ImageColor3", "LightContrast")
+    local sectionStroke = create("UIStroke", outer, {
+        Name = "SectionOutline",
+        Color = self.library.Theme.DarkContrast,
+        Thickness = 1,
+        Transparency = 0.32,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+    })
+    self.library:_bindTheme(sectionStroke, "Color", "DarkContrast")
+    local sectionAccent = create("Frame", outer, {
+        Name = "SectionAccent",
+        BackgroundColor3 = self.library.Theme.ModernAccent,
+        BackgroundTransparency = 0.08,
+        BorderSizePixel = 0,
+        Position = UDim2.new(0, 5, 0, 12),
+        Size = UDim2.new(0, 3, 0, 14),
+        ZIndex = 3,
+    })
+    create("UICorner", sectionAccent, { CornerRadius = UDim.new(1, 0) })
+    self.library:_bindTheme(sectionAccent, "BackgroundColor3", "ModernAccent")
 
     local content = create("Frame", outer, {
         Name = "Container",
         Active = true,
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        Position = UDim2.new(0, 8, 0, 8),
-        Size = UDim2.new(1, -16, 0, 0),
+        Position = UDim2.new(0, 10, 0, 8),
+        Size = UDim2.new(1, -20, 0, 0),
         ZIndex = 1,
     })
     local heading = makeText(content, title, 12, self.library.Theme.TextColor, Enum.Font.GothamSemibold)
     heading.Name = "Title"
-    heading.Size = UDim2.new(1, 0, 0, 20)
+    heading.Position = UDim2.new(0, 7, 0, 0)
+    heading.Size = UDim2.new(1, -12, 0, 20)
+    heading.TextSize = 13
     heading.LayoutOrder = 0
     heading.TextTransparency = 1
     heading.ZIndex = 2
@@ -2257,7 +2329,7 @@ function Page:addSection(titleOrOptions)
 
     local layout = create("UIListLayout", content, {
         SortOrder = Enum.SortOrder.LayoutOrder,
-        Padding = UDim.new(0, 4),
+        Padding = UDim.new(0, 6),
     })
 
     -- [OPT:UX] Optional collapsible header toggle (Classic Venyx look, minimal chevron indicator).
@@ -2301,11 +2373,11 @@ function Page:addSection(titleOrOptions)
                 end
             end
             local targetH = self.layout and self.layout.AbsoluteContentSize.Y or 20
-            tween(self.container, 0.22, { Size = UDim2.new(1, -16, 0, targetH) }, nil, nil, ui)
+            tween(self.container, 0.22, { Size = UDim2.new(1, -20, 0, targetH) }, nil, nil, ui)
             tween(self.outer, 0.22, { Size = UDim2.new(1, -10, 0, math.max(28, targetH + 16)) }, nil, nil, ui)
             if self.page then self.page:Resize() end
         else
-            tween(self.container, 0.2, { Size = UDim2.new(1, -16, 0, 20) }, nil, nil, ui)
+            tween(self.container, 0.2, { Size = UDim2.new(1, -20, 0, 20) }, nil, nil, ui)
             tween(self.outer, 0.2, { Size = UDim2.new(1, -10, 0, 36) }, nil, nil, ui)
             task.delay(0.21, function()
                 if tok == self._collapseAnimToken and self._collapsed and not self._destroyed then
@@ -6082,7 +6154,7 @@ function Section:_flushResize()
     end
     self._dirtyResize = false
     local contentHeight = self._collapsed and 20 or self.layout.AbsoluteContentSize.Y
-    self.container.Size = UDim2.new(1, -16, 0, contentHeight)
+    self.container.Size = UDim2.new(1, -20, 0, contentHeight)
     self.outer.Size = UDim2.new(1, -10, 0, math.max(28, contentHeight + 16))
     if page then
         page:Resize()
@@ -6228,10 +6300,12 @@ function UI:EnableMobileSupport(enabled)
         local viewport = camera.ViewportSize
         local padX = viewport.X < 420 and 8 or 20
         local padY = viewport.Y < 360 and 8 or 20
-        local scaleX = math.max(0.1, viewport.X - padX) / 511
-        local scaleY = math.max(0.1, viewport.Y - padY) / 428
-        self._scale.Scale = math.clamp(math.min(1, scaleX, scaleY), 0.45, 1)
-        if viewport.X < 620 or viewport.Y < 500 then
+        local baseW = self._windowWidth or DESIGN_METRICS.WindowWidth
+        local baseH = self._windowHeight or DESIGN_METRICS.WindowHeight
+        local scaleX = math.max(0.1, viewport.X - padX) / baseW
+        local scaleY = math.max(0.1, viewport.Y - padY) / baseH
+        self._scale.Scale = math.clamp(math.min(1, scaleX, scaleY), 0.38, 1)
+        if viewport.X < (baseW + 80) or viewport.Y < (baseH + 60) then
             self._main.AnchorPoint = Vector2.new(0.5, 0.5)
             if not self._collapsed then self._main.Position = UDim2.fromScale(0.5, 0.5) end
         else
@@ -6294,11 +6368,11 @@ function UI:toggle(visible)
             if self.focusedPage._dirtyResize then self.focusedPage:_flushResize() end
         end
         tween(self._main, 0.2, {
-            Size = UDim2.new(0, 511, 0, 428),
+            Size = UDim2.new(0, self._windowWidth, 0, self._windowHeight),
             Position = self._collapsedPosition or self._expandedPosition,
         })
         task.wait(0.2)
-        tween(self._topbar, 0.2, { Size = UDim2.new(1, 0, 0, 48) })
+        tween(self._topbar, 0.2, { Size = UDim2.new(1, 0, 0, self._topBarHeight) })
         self._collapsedPosition = nil
     else
         self._collapsedPosition = self._main.Position
@@ -6306,8 +6380,8 @@ function UI:toggle(visible)
         tween(self._topbar, 0.2, { Size = UDim2.new(1, 0, 1, 0) })
         task.wait(0.2)
         tween(self._main, 0.2, {
-            Size = UDim2.new(0, 511, 0, 0),
-            Position = self._collapsedPosition + UDim2.new(0, 0, 0, 428),
+            Size = UDim2.new(0, self._windowWidth, 0, 0),
+            Position = self._collapsedPosition + UDim2.new(0, 0, 0, self._windowHeight),
         })
         task.wait(0.2)
         self._collapsed = true
@@ -7113,7 +7187,7 @@ function UI:Translate(key, fallback)
     return fallback ~= nil and tostring(fallback) or k
 end
 
--- [OPT:UX] ToggleMinimise: collapses the window to just the 38px TopBar (keeps drag working).
+-- [OPT:UX] ToggleMinimise: collapses the window to its configured TopBar height.
 function UI:ToggleMinimise()
     if self._destroyed or not self._main then return false end
     self._minimised = not self._minimised
@@ -7123,15 +7197,15 @@ function UI:ToggleMinimise()
         self._preMinSize = self._main.Size
         self._preMinPos = self._main.Position
         self._main.ClipsDescendants = true
-        tween(self._main, 0.2, { Size = UDim2.new(0, self._main.Size.X.Offset, 0, 48) })
+        tween(self._main, 0.2, { Size = UDim2.new(0, self._main.Size.X.Offset, 0, self._topBarHeight) })
     else
         self._main.ClipsDescendants = false
-        tween(self._main, 0.2, { Size = self._preMinSize or UDim2.new(0, 511, 0, 428) })
+        tween(self._main, 0.2, { Size = self._preMinSize or UDim2.new(0, self._windowWidth, 0, self._windowHeight) })
     end
     return self._minimised
 end
 
--- [OPT:UX] ToggleMaximise: expands window to fit viewport (or restores 511x428 Classic size).
+-- [OPT:UX] ToggleMaximise: expands to the viewport or restores this window's configured size.
 function UI:ToggleMaximise()
     if self._destroyed or not self._main then return false end
     local wasMinimised = self._minimised == true
@@ -7142,7 +7216,7 @@ function UI:ToggleMaximise()
     end
     if self._maximised then
         if wasMinimised then
-            self._restoreSize = self._preMinSize or UDim2.new(0, 511, 0, 428)
+            self._restoreSize = self._preMinSize or UDim2.new(0, self._windowWidth, 0, self._windowHeight)
             self._restorePos = self._preMinPos or self._expandedPosition
         else
             self._restoreSize = self._main.Size
@@ -7150,8 +7224,8 @@ function UI:ToggleMaximise()
         end
         local cam = Workspace.CurrentCamera
         local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-        local targetW = math.clamp(math.floor(vp.X * 0.86), math.min(511, math.floor(vp.X - 16)), math.floor(vp.X - 8))
-        local targetH = math.clamp(math.floor(vp.Y * 0.84), math.min(428, math.floor(vp.Y - 16)), math.floor(vp.Y - 8))
+        local targetW = math.clamp(math.floor(vp.X * 0.88), math.min(self._windowWidth, math.floor(vp.X - 16)), math.floor(vp.X - 8))
+        local targetH = math.clamp(math.floor(vp.Y * 0.86), math.min(self._windowHeight, math.floor(vp.Y - 16)), math.floor(vp.Y - 8))
         local targetX = math.max(0, math.floor((vp.X - targetW) * 0.5))
         local targetY = math.max(0, math.floor((vp.Y - targetH) * 0.5))
         if self._maxBtn then self._maxBtn.Text = "❐" end
@@ -7162,7 +7236,7 @@ function UI:ToggleMaximise()
     else
         if self._maxBtn then self._maxBtn.Text = "□" end
         tween(self._main, 0.2, {
-            Size = self._restoreSize or UDim2.new(0, 511, 0, 428),
+            Size = self._restoreSize or UDim2.new(0, self._windowWidth, 0, self._windowHeight),
             Position = self._restorePos or self._expandedPosition,
         })
     end
@@ -7189,7 +7263,7 @@ function UI:CloseSettings()
             end
         end
         tween(self._settingsOverlayContainer, 0.18, {
-            Position = UDim2.new(0, 134, 0, 74),
+            Position = UDim2.new(0, self._contentLeft, 0, self._contentTop + 18),
         })
         task.delay(0.19, function()
             if tok == self._settingsAnimToken and not self._settingsOverlayOpen and self._settingsOverlayContainer then
@@ -7217,8 +7291,8 @@ function UI:OpenSettings()
             Active = true,
             BackgroundTransparency = 1,
             BorderSizePixel = 0,
-            Position = UDim2.new(0, 134, 0, 56),
-            Size = UDim2.new(1, -142, 1, -66),
+            Position = UDim2.new(0, self._contentLeft, 0, self._contentTop),
+            Size = UDim2.new(1, -self._contentRight, 1, -self._contentBottom),
             CanvasSize = UDim2.new(0, 0, 0, 0),
             ScrollBarThickness = 3,
             ScrollBarImageColor3 = self.Theme.DarkContrast,
@@ -7262,7 +7336,7 @@ function UI:OpenSettings()
         perfSec:addButton("Show Perf Stats", function()
             local st = self:GetPerfStats()
             print(string.format(
-                "[Venyx FastBoot 3.1.0] Mode=%s | Inst=%d | Pool=%d | Virt=%d | Conn=%d | Lazy=%d | FirstPaint=%.4fs",
+                "[Venyx Classic Plus 3.2.1] Mode=%s | Inst=%d | Pool=%d | Virt=%d | Conn=%d | Lazy=%d | FirstPaint=%.4fs",
                 st.PerformanceMode, st.InstanceCount, st.RecycledInstanceCount,
                 st.VirtualizedControls, st.ActiveConnections, st.lazyPagesPending, st.FirstPaintTime
             ))
@@ -7363,10 +7437,10 @@ function UI:OpenSettings()
             ImageColor3 = self.Theme.ModernAccent,
         })
     end
-    self._settingsOverlayContainer.Position = UDim2.new(0, 134, 0, 76)
+    self._settingsOverlayContainer.Position = UDim2.new(0, self._contentLeft, 0, self._contentTop + 20)
     self._settingsOverlayContainer.Visible = true
     tween(self._settingsOverlayContainer, 0.24, {
-        Position = UDim2.new(0, 134, 0, 56),
+        Position = UDim2.new(0, self._contentLeft, 0, self._contentTop),
     })
     return self._settingsOverlayPage
 end
@@ -8060,6 +8134,14 @@ function Venyx.new(options)
     end
     local initStartClock = os.clock()
     local title = tostring(options.title or "Venyx")
+    local windowWidth = math.floor(math.clamp(tonumber(options.width) or DESIGN_METRICS.WindowWidth, 480, 960))
+    local windowHeight = math.floor(math.clamp(tonumber(options.height) or DESIGN_METRICS.WindowHeight, 360, 820))
+    local sidebarWidth = math.floor(math.clamp(tonumber(options.sidebarWidth) or DESIGN_METRICS.SidebarWidth, 116, 210))
+    local topBarHeight = math.floor(math.clamp(tonumber(options.topBarHeight) or DESIGN_METRICS.TopBarHeight, 46, 72))
+    local contentLeft = sidebarWidth + DESIGN_METRICS.ContentGap
+    local contentTop = topBarHeight + DESIGN_METRICS.ContentGap
+    local contentRight = sidebarWidth + DESIGN_METRICS.ContentGap * 2
+    local contentBottom = topBarHeight + DESIGN_METRICS.ContentGap * 2
     local perfMode = tostring(options.performanceMode or "Normal")
     local perfLower = perfMode:lower()
     local resolvedMode = perfLower == "ultra" and "Ultra" or ((perfLower == "performance" or perfLower == "perf") and "Performance" or "Normal")
@@ -8116,7 +8198,15 @@ function Venyx.new(options)
         _destroyed = false,
         _mobileEnabled = options.mobileSupport == nil and UserInputService.TouchEnabled or options.mobileSupport == true,
         _toggleKey = options.toggleKey ~= false and (options.toggleKey or Enum.KeyCode.RightShift) or nil,
-        _expandedPosition = options.position or UDim2.new(0.25, 0, 0.052435593, 0),
+        _windowWidth = windowWidth,
+        _windowHeight = windowHeight,
+        _sidebarWidth = sidebarWidth,
+        _topBarHeight = topBarHeight,
+        _contentLeft = contentLeft,
+        _contentTop = contentTop,
+        _contentRight = contentRight,
+        _contentBottom = contentBottom,
+        _expandedPosition = options.position or UDim2.new(0.5, -math.floor(windowWidth * 0.5), 0.065, 0),
         _collapsed = false,
         _assetSettings = {
             GridTexture = options.assets and options.assets.GridTexture or nil,
@@ -8155,7 +8245,7 @@ function Venyx.new(options)
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         Position = self._expandedPosition,
-        Size = UDim2.new(0, 511, 0, 428),
+        Size = UDim2.new(0, self._windowWidth, 0, self._windowHeight),
         Image = CLASSIC_ASSETS.Main,
         ImageColor3 = self.Theme.Background,
         ScaleType = Enum.ScaleType.Slice,
@@ -8165,6 +8255,15 @@ function Venyx.new(options)
     })
     self:_bindTheme(main, "ImageColor3", "Background")
     self._main = main
+    local mainStroke = create("UIStroke", main, {
+        Name = "VenyxWindowStroke",
+        Color = self.Theme.LightContrast,
+        Thickness = 1,
+        Transparency = 0.34,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+    })
+    self:_bindTheme(mainStroke, "Color", "LightContrast")
+    self._mainStroke = mainStroke
     self._scale = create("UIScale", main, { Scale = 1 })
 
     create("ImageLabel", main, {
@@ -8196,8 +8295,8 @@ function Venyx.new(options)
         Name = "Pages",
         BackgroundTransparency = 1,
         ClipsDescendants = true,
-        Position = UDim2.new(0, 0, 0, 48),
-        Size = UDim2.new(0, 126, 1, -48),
+        Position = UDim2.new(0, 0, 0, self._topBarHeight),
+        Size = UDim2.new(0, self._sidebarWidth, 1, -self._topBarHeight),
         ZIndex = 3,
         Image = CLASSIC_ASSETS.Pages,
         ImageColor3 = self.Theme.DarkContrast,
@@ -8213,8 +8312,8 @@ function Venyx.new(options)
         Name = "SidebarSearch",
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        Position = UDim2.new(0, 6, 0, 8),
-        Size = UDim2.new(1, -12, 0, 22),
+        Position = UDim2.new(0, 8, 0, 9),
+        Size = UDim2.new(1, -16, 0, 26),
         Image = CLASSIC_ASSETS.Module,
         ImageColor3 = self.Theme.LightContrast,
         ScaleType = Enum.ScaleType.Slice,
@@ -8222,19 +8321,26 @@ function Venyx.new(options)
         ZIndex = 5,
     })
     self:_bindTheme(searchBoxBg, "ImageColor3", "LightContrast")
+    create("UICorner", searchBoxBg, { CornerRadius = UDim.new(0, 6) })
+    local searchOutline = create("UIStroke", searchBoxBg, {
+        Color = self.Theme.LightContrast,
+        Thickness = 1,
+        Transparency = 0.42,
+    })
+    self:_bindTheme(searchOutline, "Color", "LightContrast")
     local sidebarSearch = create("TextBox", searchBoxBg, {
         Name = "SearchInput",
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        Position = UDim2.new(0, 8, 0, 0),
-        Size = UDim2.new(1, -16, 1, 0),
+        Position = UDim2.new(0, 10, 0, 0),
+        Size = UDim2.new(1, -20, 1, 0),
         ClearTextOnFocus = false,
         Font = Enum.Font.Gotham,
         PlaceholderText = "Search...",
         PlaceholderColor3 = Color3.fromRGB(145, 145, 145),
         Text = "",
         TextColor3 = self.Theme.TextColor,
-        TextSize = 10,
+        TextSize = 11,
         TextXAlignment = Enum.TextXAlignment.Left,
         ZIndex = 6,
     })
@@ -8249,15 +8355,16 @@ function Venyx.new(options)
         Active = true,
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        Position = UDim2.new(0, 0, 0, 36),
-        Size = UDim2.new(1, 0, 1, -46),
-        CanvasSize = UDim2.new(0, 0, 0, 314),
+        Position = UDim2.new(0, 0, 0, 44),
+        Size = UDim2.new(1, 0, 1, -54),
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
         ScrollBarThickness = 0,
         ZIndex = 4,
     })
     create("UIListLayout", nav, {
         SortOrder = Enum.SortOrder.LayoutOrder,
-        Padding = UDim.new(0, 10),
+        Padding = UDim.new(0, 7),
     })
     self._nav = nav
 
@@ -8265,7 +8372,7 @@ function Venyx.new(options)
         Name = "TopBar",
         BackgroundTransparency = 1,
         ClipsDescendants = true,
-        Size = UDim2.new(1, 0, 0, 48),
+        Size = UDim2.new(1, 0, 0, self._topBarHeight),
         ZIndex = 5,
         Image = CLASSIC_ASSETS.TopBar,
         ImageColor3 = self.Theme.Accent,
@@ -8276,8 +8383,9 @@ function Venyx.new(options)
     self._topbar = topbar
     local titleLabel = makeText(topbar, title, 14, self.Theme.TextColor, Enum.Font.GothamBold, Enum.TextXAlignment.Left)
     titleLabel.Name = "Title"
-    titleLabel.Position = UDim2.new(0, 12, 0, 7)
-    titleLabel.Size = UDim2.new(1, -130, 0, 18)
+    titleLabel.Position = UDim2.new(0, 14, 0, 7)
+    titleLabel.Size = UDim2.new(1, -144, 0, 20)
+    titleLabel.TextSize = 15
     titleLabel.TextYAlignment = Enum.TextYAlignment.Top
     titleLabel.TextTruncate = Enum.TextTruncate.AtEnd
     titleLabel.ZIndex = 7
@@ -8285,7 +8393,7 @@ function Venyx.new(options)
     self._titleLabel = titleLabel
 
     -- [OPT:UX] Small subtitle & author caption cleanly separated beneath the TopBar title.
-    local subtitleStr = options.subtitle ~= nil and tostring(options.subtitle) or "FastBoot 3.1.0"
+    local subtitleStr = options.subtitle ~= nil and tostring(options.subtitle) or "Classic Plus 3.2.1"
     local authorStr = options.author ~= nil and tostring(options.author) or "by Venyx Modded"
     local metaText = subtitleStr
     if authorStr ~= "" then
@@ -8293,8 +8401,9 @@ function Venyx.new(options)
     end
     local subLabel = makeText(topbar, metaText, 10, self.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
     subLabel.Name = "Subtitle"
-    subLabel.Position = UDim2.new(0, 12, 0, 27)
-    subLabel.Size = UDim2.new(1, -130, 0, 15)
+    subLabel.Position = UDim2.new(0, 14, 0, 30)
+    subLabel.Size = UDim2.new(1, -144, 0, 14)
+    subLabel.TextSize = 9
     subLabel.TextYAlignment = Enum.TextYAlignment.Top
     subLabel.TextTransparency = 0.25
     subLabel.TextTruncate = Enum.TextTruncate.AtEnd
@@ -8309,7 +8418,7 @@ function Venyx.new(options)
             Name = name,
             AnchorPoint = Vector2.new(1, 0.5),
             Position = UDim2.new(1, rightOffset, 0.5, 0),
-            Size = UDim2.new(0, 22, 0, 22),
+            Size = UDim2.new(0, 24, 0, 24),
             BackgroundColor3 = self.Theme.LightContrast,
             BackgroundTransparency = 0.35,
             BorderSizePixel = 0,
@@ -8320,7 +8429,7 @@ function Venyx.new(options)
             TextSize = textSize or 12,
             ZIndex = 9,
         })
-        create("UICorner", btn, { CornerRadius = UDim.new(0, 4) })
+        create("UICorner", btn, { CornerRadius = UDim.new(0, 6) })
         self:_bindTheme(btn, "BackgroundColor3", "LightContrast")
         self:_bindTheme(btn, "TextColor3", "TextColor")
         return btn
@@ -8330,8 +8439,8 @@ function Venyx.new(options)
     local settingsBtn = create("ImageButton", topbar, {
         Name = "ClientSettingsBtn",
         AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -86, 0.5, 0),
-        Size = UDim2.new(0, 22, 0, 22),
+        Position = UDim2.new(1, -94, 0.5, 0),
+        Size = UDim2.new(0, 24, 0, 24),
         BackgroundColor3 = self.Theme.LightContrast,
         BackgroundTransparency = 0.35,
         BorderSizePixel = 0,
@@ -8339,13 +8448,13 @@ function Venyx.new(options)
         Image = "",
         ZIndex = 9,
     })
-    create("UICorner", settingsBtn, { CornerRadius = UDim.new(0, 4) })
+    create("UICorner", settingsBtn, { CornerRadius = UDim.new(0, 6) })
     self:_bindTheme(settingsBtn, "BackgroundColor3", "LightContrast")
     local settingsIcon = create("ImageLabel", settingsBtn, {
         Name = "Icon",
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
-        Size = UDim2.new(0, 14, 0, 14),
+        Size = UDim2.new(0, 15, 0, 15),
         BackgroundTransparency = 1,
         Image = resolveNamedIcon("settings"),
         ImageColor3 = self.Theme.TextColor,
@@ -8354,9 +8463,9 @@ function Venyx.new(options)
     })
     self:_bindTheme(settingsIcon, "ImageColor3", "TextColor")
     self._settingsIcon = settingsIcon
-    local minBtn = makeTopBtn("MinimiseBtn", "–", -60, 13)
-    local maxBtn = makeTopBtn("MaximiseBtn", "□", -34, 11)
-    local closeBtn = makeTopBtn("CloseBtn", "×", -8, 14)
+    local minBtn = makeTopBtn("MinimiseBtn", "–", -66, 13)
+    local maxBtn = makeTopBtn("MaximiseBtn", "□", -38, 11)
+    local closeBtn = makeTopBtn("CloseBtn", "×", -10, 14)
     self._maxBtn = maxBtn
 
     self:_connect(settingsBtn.Activated, function() self:OpenSettings() end)
@@ -8367,10 +8476,10 @@ function Venyx.new(options)
     local signatureLine = create("Frame", topbar, {
         Name = "ModernSignatureLine",
         BackgroundColor3 = self.Theme.ModernAccent,
-        BackgroundTransparency = 0.34,
+        BackgroundTransparency = 0.18,
         BorderSizePixel = 0,
-        Position = UDim2.new(0, 12, 1, -1),
-        Size = UDim2.new(0, 26, 0, 1),
+        Position = UDim2.new(0, 14, 1, -2),
+        Size = UDim2.new(0, 42, 0, 2),
         ZIndex = 8,
     })
     self:_bindTheme(signatureLine, "BackgroundColor3", "ModernAccent")
