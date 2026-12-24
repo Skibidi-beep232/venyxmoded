@@ -78,19 +78,68 @@ Page.__index = Page
 local Section = {}
 Section.__index = Section
 
-local DEFAULT_THEME = {
-    Background = Color3.fromRGB(24, 24, 24),
-    Glow = Color3.fromRGB(0, 0, 0),
-    Accent = Color3.fromRGB(10, 10, 10),
-    LightContrast = Color3.fromRGB(20, 20, 20),
-    DarkContrast = Color3.fromRGB(14, 14, 14),
-    TextColor = Color3.fromRGB(255, 255, 255),
-    ModernAccent = Color3.fromRGB(104, 166, 185),
+-- [DESIGN] Venyx Obsidian-Blue Default Palette:
+-- Deep matte Venyx blacks with subtle cool undertone + refined modern blue accent (#3B82F6).
+-- [DESIGN] Unified semantic status & neutral UI tokens (replaces scattered RGB literals).
+local SEMANTIC = {
+    Success = Color3.fromRGB(68, 214, 118),
+    Warn = Color3.fromRGB(245, 176, 65),
+    Danger = Color3.fromRGB(235, 87, 87),
+    Info = Color3.fromRGB(88, 166, 255),
+    Idle = Color3.fromRGB(145, 152, 165),
+    Placeholder = Color3.fromRGB(136, 144, 158),
+    RingIdle = Color3.fromRGB(96, 104, 118),
+    BannerBlue = Color3.fromRGB(36, 74, 138),
+    Hairline = Color3.fromRGB(255, 255, 255),
 }
 
--- [OPT:UX] 6 built-in Classic Venyx-tuned theme presets (applied via O(K) _themeBuckets).
+local function applyHairlineStroke(target, transparency, color)
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = color or SEMANTIC.Hairline
+    stroke.Thickness = 1
+    stroke.Transparency = transparency ~= nil and transparency or 0.9
+    stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    stroke.Parent = target
+    return stroke
+end
+
+local function bindSubtleHover(ui, target, handle)
+    if not ui or not target or not handle or not handle._track then return end
+    local prop = (target:IsA("ImageButton") or target:IsA("ImageLabel")) and "ImageColor3" or "BackgroundColor3"
+    handle:_track(target.MouseEnter:Connect(function()
+        if not handle._destroyed and target.Parent then
+            tween(target, 0.12, { [prop] = ui.Theme.LightContrast }, nil, nil, ui)
+        end
+    end))
+    handle:_track(target.MouseLeave:Connect(function()
+        if not handle._destroyed and target.Parent then
+            tween(target, 0.14, { [prop] = ui.Theme.DarkContrast }, nil, nil, ui)
+        end
+    end))
+end
+
+local DEFAULT_THEME = {
+    Background = Color3.fromRGB(18, 21, 27),
+    Glow = Color3.fromRGB(4, 8, 16),
+    Accent = Color3.fromRGB(10, 12, 16),
+    LightContrast = Color3.fromRGB(26, 32, 42),
+    DarkContrast = Color3.fromRGB(14, 17, 23),
+    TextColor = Color3.fromRGB(238, 243, 252),
+    ModernAccent = Color3.fromRGB(59, 130, 246),
+}
+
+-- [OPT:UX] Built-in Venyx theme presets (applied via O(K) _themeBuckets).
 local THEME_PRESETS = {
     default = DEFAULT_THEME,
+    classic = {
+        Background = Color3.fromRGB(24, 24, 24),
+        Glow = Color3.fromRGB(0, 0, 0),
+        Accent = Color3.fromRGB(10, 10, 10),
+        LightContrast = Color3.fromRGB(20, 20, 20),
+        DarkContrast = Color3.fromRGB(14, 14, 14),
+        TextColor = Color3.fromRGB(255, 255, 255),
+        ModernAccent = Color3.fromRGB(104, 166, 185),
+    },
     cobalt = {
         Background = Color3.fromRGB(18, 22, 32),
         Glow = Color3.fromRGB(8, 16, 36),
@@ -1166,11 +1215,7 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
                     ZIndex = 45,
                 })
                 create("UICorner", popover, { CornerRadius = UDim.new(0, 6) })
-                create("UIStroke", popover, {
-                    Color = ui.Theme.LightContrast,
-                    Thickness = 1,
-                    Transparency = 0.2,
-                })
+                applyHairlineStroke(popover, 0.88, SEMANTIC.Hairline)
                 create("UIPadding", popover, {
                     PaddingTop = UDim.new(0, 6),
                     PaddingBottom = UDim.new(0, 6),
@@ -1376,11 +1421,7 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
                     ZIndex = 48,
                 })
                 create("UICorner", tip, { CornerRadius = UDim.new(0, 5) })
-                tipStroke = create("UIStroke", tip, {
-                    Color = ui.Theme.ModernAccent,
-                    Thickness = 1,
-                    Transparency = 1,
-                })
+                tipStroke = applyHairlineStroke(tip, 1, SEMANTIC.Hairline)
                 tipLbl = makeText(tip, textStr, 11, ui.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
                 tipLbl.Position = UDim2.new(0, padX, 0, padY)
                 tipLbl.Size = UDim2.new(0, contentW, 0, contentH)
@@ -1389,7 +1430,7 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
                 tipLbl.TextTransparency = 1
                 tipLbl.ZIndex = 49
                 ui:_bindTheme(tip, "BackgroundColor3", "Background")
-                ui:_bindTheme(tipStroke, "Color", "ModernAccent")
+                -- Keep tooltip border neutral (no blue accent outline)
                 ui:_bindTheme(tipLbl, "TextColor3", "TextColor")
                 ui._overlays = ui._overlays or {}
                 ui._overlays[tip] = true
@@ -1428,7 +1469,7 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
             tip.Visible = true
             tween(tip, 0.14, { BackgroundTransparency = 0.04 }, nil, nil, ui)
             tween(tipLbl, 0.14, { TextTransparency = 0 }, nil, nil, ui)
-            tween(tipStroke, 0.14, { Transparency = 0.45 }, nil, nil, ui)
+            tween(tipStroke, 0.14, { Transparency = 0.9 }, nil, nil, ui)
         end
 
         self:_track(infoBtn.MouseEnter:Connect(showTip))
@@ -2442,7 +2483,7 @@ function Page:addSection(titleOrOptions)
             ui:_bindTheme(row, "ImageColor3", "DarkContrast")
             local stroke = create("UIStroke", row, {
                 Name = "FlashStroke",
-                Color = Color3.fromRGB(72, 224, 128),
+                Color = ui.Theme.ModernAccent,
                 Thickness = 1.2,
                 Transparency = 1,
                 ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
@@ -2573,7 +2614,7 @@ function Page:addSection(titleOrOptions)
                     local on = it.value == true
                     tween(toggleKnob, 0.12, {
                         Position = on and UDim2.new(1, -18, 0.5, 0) or UDim2.new(0, 2, 0.5, 0),
-                        ImageColor3 = on and Color3.fromRGB(72, 224, 128) or Color3.fromRGB(255, 255, 255),
+                        ImageColor3 = on and ui.Theme.ModernAccent or ui.Theme.TextColor,
                     }, nil, nil, ui)
                     if it.flag then ui:SetState(it.flag, it.value, true) end
                     safeCall(it.callback, it.value)
@@ -2678,7 +2719,7 @@ function Page:addSection(titleOrOptions)
                 slot.toggleOuter.Visible = true
                 local on = it.value == true
                 slot.toggleKnob.Position = on and UDim2.new(1, -18, 0.5, 0) or UDim2.new(0, 2, 0.5, 0)
-                slot.toggleKnob.ImageColor3 = on and Color3.fromRGB(72, 224, 128) or Color3.fromRGB(255, 255, 255)
+                slot.toggleKnob.ImageColor3 = on and ui.Theme.ModernAccent or ui.Theme.TextColor
             elseif it.kind == "slider" then
                 slot.row.ImageTransparency = 0
                 slot.title.Size = UDim2.new(1, -80, 0, 20)
@@ -3031,13 +3072,13 @@ function Section:addButton(titleOrOptions, callback)
         if not flashStroke then
             flashStroke = create("UIStroke", button, {
                 Name = "PressGlowStroke",
-                Color = Color3.fromRGB(72, 232, 130),
+                Color = ui.Theme.ModernAccent,
                 Thickness = 1.5,
                 Transparency = 1,
                 ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
             })
         end
-        flashStroke.Color = Color3.fromRGB(72, 232, 130)
+        flashStroke.Color = ui.Theme.ModernAccent
         flashStroke.Transparency = 0
         tween(flashStroke, 0.35, { Transparency = 1 })
 
@@ -3075,6 +3116,7 @@ function Section:addButton(titleOrOptions, callback)
         return self
     end
 
+    bindSubtleHover(ui, button, handle)
     handle:_track(button.MouseButton1Click:Connect(function()
         handle:Press()
     end))
@@ -3133,7 +3175,7 @@ function Section:addToggle(titleOrOptions, defaultValue, callback)
         Size = UDim2.new(1, -22, 1, -4),
         ZIndex = 2,
         Image = VENYX_MODULE_IMAGE,
-        ImageColor3 = value and Color3.fromRGB(68, 214, 118) or ui.Theme.TextColor,
+        ImageColor3 = value and ui.Theme.ModernAccent or ui.Theme.TextColor,
         ScaleType = Enum.ScaleType.Slice,
         SliceCenter = VENYX_MODULE_SLICE,
     })
@@ -3150,7 +3192,7 @@ function Section:addToggle(titleOrOptions, defaultValue, callback)
             or UDim2.new(0, 2, 0.5, -6)
 
         -- [OPT:UX] Toggle knob smoothly animates to green when ON and back to Theme.TextColor when OFF.
-        local targetKnobColor = nextValue and Color3.fromRGB(68, 214, 118) or ui.Theme.TextColor
+        local targetKnobColor = nextValue and ui.Theme.ModernAccent or ui.Theme.TextColor
         tween(knob, 0.2, {
             Size = UDim2.new(1, -22, 1, -9),
             Position = destination + UDim2.new(0, 0, 0, 2.5),
@@ -3216,7 +3258,7 @@ function Section:addToggle(titleOrOptions, defaultValue, callback)
 
     -- [OPT:GPU] Snap knob to initial state directly without spawning 2 unnecessary startup tweens.
     knob.Position = value and UDim2.new(0, 20, 0.5, -6) or UDim2.new(0, 2, 0.5, -6)
-    knob.ImageColor3 = value and Color3.fromRGB(68, 214, 118) or ui.Theme.TextColor
+    knob.ImageColor3 = value and ui.Theme.ModernAccent or ui.Theme.TextColor
 
     handle:_track(row.MouseButton1Click:Connect(function()
         handle:Set(not value)
@@ -3301,7 +3343,7 @@ function Section:addTextbox(titleOrOptions, defaultValue, callback)
         Text = value,
         PlaceholderText = "Enter text...",
         TextColor3 = ui.Theme.TextColor,
-        PlaceholderColor3 = Color3.fromRGB(145, 145, 145),
+        PlaceholderColor3 = SEMANTIC.Placeholder,
         TextSize = 10,
         TextWrapped = false,
         TextTruncate = Enum.TextTruncate.AtEnd,
@@ -4212,7 +4254,7 @@ function Section:_addDropdown(titleOrOptions, list, defaultValue, callback, mult
         Text = "",
         PlaceholderText = searchable and "Search..." or "Select an option...",
         TextColor3 = ui.Theme.TextColor,
-        PlaceholderColor3 = Color3.fromRGB(145, 145, 145),
+        PlaceholderColor3 = SEMANTIC.Placeholder,
         TextSize = 11,
         ZIndex = 4,
     })
@@ -4821,7 +4863,7 @@ function Section:addRangeSlider(titleOrOptions, defaultMin, defaultMax, minValue
         Name = "ActiveRange",
         BackgroundTransparency = 1,
         Image = VENYX_MODULE_IMAGE,
-        ImageColor3 = Color3.fromRGB(255, 255, 255),
+        ImageColor3 = ui.Theme.ModernAccent,
         ScaleType = Enum.ScaleType.Slice,
         SliceCenter = VENYX_MODULE_SLICE,
         ZIndex = 4,
@@ -4968,11 +5010,7 @@ function Section:addSegmentedControl(titleOrOptions, items, defaultValue, callba
         ZIndex = 4,
     })
     create("UICorner", indicator, { CornerRadius = UDim.new(0, 3) })
-    create("UIStroke", indicator, {
-        Color = Color3.fromRGB(255, 255, 255),
-        Thickness = 1,
-        Transparency = 0.65,
-    })
+    applyHairlineStroke(indicator, 0.82, SEMANTIC.Hairline)
 
     local handle = self:_makeHandle(title, root, "Segmented", options)
     handle._callback = options.callback
@@ -5313,7 +5351,7 @@ function Section:addRadioGroup(titleOrOptions, items, defaultValue, callback)
                 BackgroundTransparency = active and 0 or 1,
             }, nil, nil, ui)
             tween(r.ringStroke, 0.16, {
-                Color = active and ui.Theme.ModernAccent or Color3.fromRGB(95, 95, 105),
+                Color = active and ui.Theme.ModernAccent or SEMANTIC.RingIdle,
             }, nil, nil, ui)
             r.label.TextTransparency = active and 0 or 0.25
         end
@@ -5351,7 +5389,7 @@ function Section:addRadioGroup(titleOrOptions, items, defaultValue, callback)
             })
             create("UICorner", ring, { CornerRadius = UDim.new(1, 0) })
             local ringStroke = create("UIStroke", ring, {
-                Color = Color3.fromRGB(95, 95, 105),
+                Color = SEMANTIC.RingIdle,
                 Thickness = 1.4,
             })
             local dot = create("Frame", ring, {
@@ -5518,7 +5556,7 @@ function Section:addNumberInput(titleOrOptions, defaultValue, minValue, maxValue
         Font = Enum.Font.GothamSemibold,
         Text = tostring(value),
         PlaceholderText = tostring(minV) .. "–" .. tostring(maxV),
-        PlaceholderColor3 = Color3.fromRGB(130, 130, 140),
+        PlaceholderColor3 = SEMANTIC.Placeholder,
         TextColor3 = ui.Theme.TextColor,
         TextSize = 11,
         TextXAlignment = Enum.TextXAlignment.Center,
@@ -5623,15 +5661,15 @@ Section.AddStat = Section.addStat
 
 -- 4) Badge / Status Indicator: title + colored status dot & pill badge (optional click action).
 local BADGE_PRESETS = {
-    ok = Color3.fromRGB(68, 214, 118),
-    online = Color3.fromRGB(68, 214, 118),
-    running = Color3.fromRGB(68, 214, 118),
-    warn = Color3.fromRGB(245, 176, 65),
-    paused = Color3.fromRGB(245, 176, 65),
-    error = Color3.fromRGB(235, 87, 87),
-    offline = Color3.fromRGB(235, 87, 87),
-    idle = Color3.fromRGB(145, 152, 165),
-    info = Color3.fromRGB(88, 166, 255),
+    ok = SEMANTIC.Success,
+    online = SEMANTIC.Success,
+    running = SEMANTIC.Success,
+    warn = SEMANTIC.Warn,
+    paused = SEMANTIC.Warn,
+    error = SEMANTIC.Danger,
+    offline = SEMANTIC.Danger,
+    idle = SEMANTIC.Idle,
+    info = SEMANTIC.Info,
 }
 
 function Section:addBadge(titleOrOptions, badgeText, statusOrColor, actionCallback)
@@ -5826,7 +5864,7 @@ function Section:addPlayerPicker(titleOrOptions, defaultPlayer, callback)
         ClearTextOnFocus = false,
         Font = Enum.Font.Gotham,
         PlaceholderText = "Search player...",
-        PlaceholderColor3 = Color3.fromRGB(130, 130, 140),
+        PlaceholderColor3 = SEMANTIC.Placeholder,
         Text = "",
         TextColor3 = ui.Theme.TextColor,
         TextSize = 11,
@@ -5992,7 +6030,7 @@ function Section:addHoldButton(titleOrOptions, durationOrCallback, callback)
     local ui = self.page.library
     local duration = math.max(0.2, tonumber(options.duration) or 0.8)
     local confirmText = tostring(options.confirmText or ("Hold " .. string.format("%.1fs", duration) .. "..."))
-    local accentColor = options.color or Color3.fromRGB(235, 87, 87)
+    local accentColor = options.color or SEMANTIC.Danger
 
     local btn = create("ImageButton", self.container, {
         Name = "HoldButton_" .. title,
@@ -6069,7 +6107,7 @@ function Section:addHoldButton(titleOrOptions, durationOrCallback, callback)
             holding = false
             activeTouch = nil
             if endConn then endConn:Disconnect(); endConn = nil end
-            fill.BackgroundColor3 = Color3.fromRGB(68, 214, 118)
+            fill.BackgroundColor3 = SEMANTIC.Success
             label.Text = tostring(options.doneText or "Confirmed!")
             if type(handle._callback) == "function" then
                 safeCall(handle._callback)
@@ -6083,6 +6121,7 @@ function Section:addHoldButton(titleOrOptions, durationOrCallback, callback)
         end)
     end
 
+    bindSubtleHover(ui, btn, handle)
     handle:_track(btn.InputBegan:Connect(function(inputObject)
         if inputObject.UserInputType == Enum.UserInputType.MouseButton1 or inputObject.UserInputType == Enum.UserInputType.Touch then
             beginHold(inputObject)
@@ -7875,11 +7914,7 @@ function UI:SetStatusBar(enabled)
             ZIndex = 90,
         })
         create("UICorner", pill, { CornerRadius = UDim.new(1, 0) })
-        local stroke = create("UIStroke", pill, {
-            Color = self.Theme.LightContrast,
-            Thickness = 1,
-            Transparency = 0.3,
-        })
+        local stroke = applyHairlineStroke(pill, 0.88, SEMANTIC.Hairline)
         self:_bindTheme(pill, "BackgroundColor3", "DarkContrast")
         self:_bindTheme(stroke, "Color", "LightContrast")
 
@@ -7928,9 +7963,9 @@ function UI:SetStatusBar(enabled)
         local nameLbl = makeStatLabel(brandName, self.Theme.TextColor, 1, Enum.Font.GothamBold)
         self:_bindTheme(nameLbl, "TextColor3", "TextColor")
         makeDivider(2)
-        local fpsLbl = makeStatLabel("-- FPS", Color3.fromRGB(72, 224, 128), 3)
+        local fpsLbl = makeStatLabel("-- FPS", SEMANTIC.Success, 3)
         makeDivider(4)
-        local pingLbl = makeStatLabel("-- ms", Color3.fromRGB(72, 224, 128), 5)
+        local pingLbl = makeStatLabel("-- ms", SEMANTIC.Success, 5)
         makeDivider(6)
         local timeLbl = makeStatLabel(os.date("%H:%M:%S"), self.Theme.TextColor, 7, Enum.Font.Gotham)
         self:_bindTheme(timeLbl, "TextColor3", "TextColor")
@@ -7987,9 +8022,9 @@ function UI:SetStatusBar(enabled)
                 lastTick = now
                 if self._statusFpsLbl then
                     self._statusFpsLbl.Text = tostring(fps) .. " FPS"
-                    self._statusFpsLbl.TextColor3 = fps >= 50 and Color3.fromRGB(72, 224, 128)
-                        or fps >= 30 and Color3.fromRGB(245, 200, 72)
-                        or Color3.fromRGB(240, 86, 86)
+                    self._statusFpsLbl.TextColor3 = fps >= 50 and SEMANTIC.Success
+                        or fps >= 30 and SEMANTIC.Warn
+                        or SEMANTIC.Danger
                 end
                 if self._statusPingLbl then
                     local ok, rawPing = pcall(function()
@@ -7998,9 +8033,9 @@ function UI:SetStatusBar(enabled)
                     end)
                     local ping = ok and math.floor((tonumber(rawPing) or 0) + 0.5) or 0
                     self._statusPingLbl.Text = tostring(ping) .. " ms"
-                    self._statusPingLbl.TextColor3 = ping < 80 and Color3.fromRGB(72, 224, 128)
-                        or ping <= 160 and Color3.fromRGB(245, 200, 72)
-                        or Color3.fromRGB(240, 86, 86)
+                    self._statusPingLbl.TextColor3 = ping < 80 and SEMANTIC.Success
+                        or ping <= 160 and SEMANTIC.Warn
+                        or SEMANTIC.Danger
                 end
                 if self._statusTimeLbl then
                     self._statusTimeLbl.Text = os.date("%H:%M:%S")
@@ -8264,7 +8299,7 @@ function Venyx.new(options)
         ClearTextOnFocus = false,
         Font = Enum.Font.Gotham,
         PlaceholderText = "Search...",
-        PlaceholderColor3 = Color3.fromRGB(145, 145, 145),
+        PlaceholderColor3 = SEMANTIC.Placeholder,
         Text = "",
         TextColor3 = self.Theme.TextColor,
         TextSize = 10,
@@ -8640,77 +8675,65 @@ function UI:ShowLoadingScreen(options)
         Name = "LoadingCard",
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.new(0.5, 0, 0.5, 0),
-        Size = UDim2.new(0, 300, 0, 126),
-        BackgroundColor3 = self.Theme.Background,
+        Size = UDim2.new(0, 290, 0, 118),
+        BackgroundColor3 = self.Theme.DarkContrast,
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         ZIndex = 91,
     })
-    create("UICorner", card, { CornerRadius = UDim.new(0, 8) })
-    local cardStroke = create("UIStroke", card, {
-        Color = self.Theme.ModernAccent,
-        Thickness = 1.2,
-        Transparency = 1,
-    })
-    local cardScale = create("UIScale", card, { Scale = 0.92 })
-    self:_bindTheme(card, "BackgroundColor3", "Background")
-    self:_bindTheme(cardStroke, "Color", "ModernAccent")
+    create("UICorner", card, { CornerRadius = UDim.new(0, 10) })
+    local cardStroke = applyHairlineStroke(card, 1, SEMANTIC.Hairline)
+    local cardScale = create("UIScale", card, { Scale = 0.94 })
 
-    local titleLbl = makeText(card, titleText, 18, self.Theme.TextColor, Enum.Font.GothamBold, Enum.TextXAlignment.Center)
-    titleLbl.Position = UDim2.new(0, 16, 0, 20)
-    titleLbl.Size = UDim2.new(1, -32, 0, 24)
+    local titleLbl = makeText(card, titleText, 18, Color3.fromRGB(255, 255, 255), Enum.Font.GothamBold, Enum.TextXAlignment.Left)
+    titleLbl.Position = UDim2.new(0, 22, 0, 20)
+    titleLbl.Size = UDim2.new(1, -78, 0, 22)
     titleLbl.TextTransparency = 1
     titleLbl.ZIndex = 92
-    self:_bindTheme(titleLbl, "TextColor3", "TextColor")
 
-    local subLbl = makeText(card, subtitleText, 11, self.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Center)
-    subLbl.Position = UDim2.new(0, 16, 0, 44)
-    subLbl.Size = UDim2.new(1, -32, 0, 16)
+    local pctLbl = makeText(card, "0%", 12, Color3.fromRGB(255, 255, 255), Enum.Font.GothamSemibold, Enum.TextXAlignment.Right)
+    pctLbl.Position = UDim2.new(1, -64, 0, 22)
+    pctLbl.Size = UDim2.new(0, 42, 0, 18)
+    pctLbl.TextTransparency = 1
+    pctLbl.ZIndex = 92
+
+    local subLbl = makeText(card, subtitleText, 11, Color3.fromRGB(175, 175, 182), Enum.Font.Gotham, Enum.TextXAlignment.Left)
+    subLbl.Position = UDim2.new(0, 22, 0, 42)
+    subLbl.Size = UDim2.new(1, -44, 0, 16)
     subLbl.TextTransparency = 1
     subLbl.ZIndex = 92
-    self:_bindTheme(subLbl, "TextColor3", "TextColor")
 
     local barBg = create("Frame", card, {
         Name = "BarBg",
-        Position = UDim2.new(0, 22, 0, 74),
-        Size = UDim2.new(1, -44, 0, 6),
-        BackgroundColor3 = self.Theme.LightContrast,
+        Position = UDim2.new(0, 22, 0, 72),
+        Size = UDim2.new(1, -44, 0, 4),
+        BackgroundColor3 = Color3.fromRGB(48, 48, 54),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         ClipsDescendants = true,
         ZIndex = 92,
     })
     create("UICorner", barBg, { CornerRadius = UDim.new(1, 0) })
-    self:_bindTheme(barBg, "BackgroundColor3", "LightContrast")
 
     local barFill = create("Frame", barBg, {
         Name = "BarFill",
         Size = UDim2.new(0, 0, 1, 0),
-        BackgroundColor3 = self.Theme.ModernAccent,
+        BackgroundColor3 = Color3.fromRGB(255, 255, 255),
         BorderSizePixel = 0,
         ZIndex = 93,
     })
     create("UICorner", barFill, { CornerRadius = UDim.new(1, 0) })
-    self:_bindTheme(barFill, "BackgroundColor3", "ModernAccent")
 
-    local statusLbl = makeText(card, steps[1] or "Loading...", 10, self.Theme.TextColor, Enum.Font.GothamMedium, Enum.TextXAlignment.Center)
-    statusLbl.Position = UDim2.new(0, 16, 0, 88)
-    statusLbl.Size = UDim2.new(1, -32, 0, 16)
+    local statusLbl = makeText(card, steps[1] or "Loading...", 10, Color3.fromRGB(155, 155, 162), Enum.Font.Gotham, Enum.TextXAlignment.Left)
+    statusLbl.Position = UDim2.new(0, 22, 0, 84)
+    statusLbl.Size = UDim2.new(1, -44, 0, 14)
     statusLbl.TextTransparency = 1
     statusLbl.ZIndex = 92
-    self:_bindTheme(statusLbl, "TextColor3", "TextColor")
-
-    local pctLbl = makeText(card, "0%", 10, self.Theme.TextColor, Enum.Font.GothamSemibold, Enum.TextXAlignment.Right)
-    pctLbl.Position = UDim2.new(1, -60, 0, 58)
-    pctLbl.Size = UDim2.new(0, 38, 0, 14)
-    pctLbl.TextTransparency = 1
-    pctLbl.ZIndex = 92
-    self:_bindTheme(pctLbl, "TextColor3", "TextColor")
 
     -- Smooth fade & scale in
-    tween(backdrop, 0.25, { BackgroundTransparency = 0.45 }, nil, nil, uiSelf)
-    tween(card, 0.28, { BackgroundTransparency = 0.04 }, nil, nil, uiSelf)
-    tween(cardStroke, 0.28, { Transparency = 0.35 }, nil, nil, uiSelf)
+    tween(backdrop, 0.25, { BackgroundTransparency = 0.5 }, nil, nil, self)
+    tween(card, 0.28, { BackgroundTransparency = 0.04 }, nil, nil, self)
+    tween(cardStroke, 0.28, { Transparency = 0.9 }, nil, nil, self)
     tween(cardScale, 0.3, { Scale = 1 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out, self)
     tween(titleLbl, 0.28, { TextTransparency = 0 }, nil, nil, uiSelf)
     tween(subLbl, 0.28, { TextTransparency = 0.3 }, nil, nil, uiSelf)
@@ -8938,7 +8961,7 @@ function UI:addHomeTab(options)
         Name = "ActionBanner",
         Position = UDim2.new(0, 0, 0, 278),
         Size = UDim2.new(0.5, -5, 0, 56),
-        BackgroundColor3 = bannerCfg.color or Color3.fromRGB(88, 101, 242),
+        BackgroundColor3 = bannerCfg.color or SEMANTIC.BannerBlue,
         BackgroundTransparency = 0.2,
         BorderSizePixel = 0,
         AutoButtonColor = false,
