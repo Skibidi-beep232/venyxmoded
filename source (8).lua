@@ -1399,8 +1399,8 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
                 tipLbl.Text = textStr
             end
 
-            -- Position right outside the LEFT edge of the main menu window, aligned vertically to the component frame.
-            -- Falls back to the RIGHT edge only if the menu is too close to the left screen edge.
+            -- Position right outside the RIGHT edge of the main menu window, vertically centered to the component frame.
+            -- Falls back to the LEFT edge only if the right side would clip off-screen.
             local compObj = (self.Instance and self.Instance:IsA("GuiObject")) and self.Instance or infoBtn
             local compPos = compObj.AbsolutePosition
             local compSize = compObj.AbsoluteSize
@@ -1410,13 +1410,13 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
             local cam = Workspace.CurrentCamera
             local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
             local gap = 8
-            local x = menuPos.X - tipW - gap
-            if x < 8 then
-                local rightX = menuPos.X + menuSize.X + gap
-                if rightX + tipW + 8 <= vp.X then
-                    x = rightX
+            local x = menuPos.X + menuSize.X + gap
+            if x + tipW + 8 > vp.X then
+                local leftX = menuPos.X - tipW - gap
+                if leftX >= 8 then
+                    x = leftX
                 else
-                    x = 8
+                    x = math.max(8, vp.X - tipW - 8)
                 end
             end
             local compCenterY = compPos.Y + compSize.Y * 0.5
@@ -1860,10 +1860,34 @@ function UI:addPage(titleOrOptions, icon)
     navTitle.Name = "Title"
     navTitle.AnchorPoint = Vector2.new(0, 0.5)
     navTitle.Position = UDim2.new(0, 40, 0.5, 0)
-    navTitle.Size = UDim2.new(1, -44, 1, 0)
+    navTitle.Size = UDim2.new(1, -64, 1, 0)
+    navTitle.TextTruncate = Enum.TextTruncate.AtEnd
     navTitle.TextTransparency = 0.65
     navTitle.ZIndex = 5
     self:_bindTheme(navTitle, "TextColor3", "TextColor")
+
+    -- Clickable star pin button on every top-level tab (auto-shifts left when sub-tabs exist)
+    local starBtn = create("TextButton", nav, {
+        Name = "PinStarButton",
+        BackgroundTransparency = 1,
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -6, 0.5, 0),
+        Size = UDim2.new(0, 18, 0, 18),
+        AutoButtonColor = false,
+        Font = Enum.Font.GothamBold,
+        Text = "☆",
+        TextSize = 12,
+        TextColor3 = self.Theme.TextColor,
+        TextTransparency = 0.55,
+        ZIndex = 8,
+    })
+    self:_bindTheme(starBtn, "TextColor3", "TextColor")
+    page._pinStarBtn = starBtn
+    self:_connect(starBtn.Activated, function()
+        if not page._parentPage and page.TogglePin then
+            page:TogglePin()
+        end
+    end)
 
     -- A single, narrow accent marker adds a modern state cue without changing
     -- the original 26px navigation row or its ImageSlice-based visual language.
@@ -1995,6 +2019,18 @@ function UI:addPage(titleOrOptions, icon)
             end)
         end
 
+        -- Hide star button on child sub-tabs and shift parent tab's star left of the chevron
+        if subPage._pinStarBtn then
+            subPage._pinStarBtn.Visible = false
+        end
+        if self._pinStarBtn then
+            self._pinStarBtn.Position = UDim2.new(1, -24, 0.5, 0)
+        end
+        local parentTitle = self.button and self.button:FindFirstChild("Title")
+        if parentTitle and parentTitle:IsA("TextLabel") then
+            parentTitle.Size = UDim2.new(1, -82, 1, 0)
+        end
+
         table.insert(self._subTabs, subPage)
         if self.library._repackNav then
             self.library:_repackNav()
@@ -2010,28 +2046,25 @@ function UI:addPage(titleOrOptions, icon)
         if self._parentPage then return self end
         local nextPin = pinned == true
         self._pinned = nextPin
-        if self.button then
-            local badge = self.button:FindFirstChild("PinBadge")
+        local star = self._pinStarBtn or (self.button and self.button:FindFirstChild("PinStarButton"))
+        if star then
+            star.Position = UDim2.new(1, self._subChevron and -24 or -6, 0.5, 0)
+            star.Text = nextPin and "★" or "☆"
             if nextPin then
-                if not badge then
-                    badge = create("TextLabel", self.button, {
-                        Name = "PinBadge",
-                        BackgroundTransparency = 1,
-                        AnchorPoint = Vector2.new(1, 0.5),
-                        Position = UDim2.new(1, self._subChevron and -22 or -8, 0.5, 0),
-                        Size = UDim2.new(0, 14, 0, 14),
-                        Font = Enum.Font.GothamBold,
-                        Text = "★",
-                        TextSize = 10,
-                        TextColor3 = self.library.Theme.ModernAccent,
-                        ZIndex = 7,
-                    })
-                    self.library:_bindTheme(badge, "TextColor3", "ModernAccent")
-                end
-                badge.Visible = true
-            elseif badge then
-                badge.Visible = false
+                star.TextColor3 = self.library.Theme.ModernAccent
+                star.TextTransparency = 0
+                self.library:_bindTheme(star, "TextColor3", "ModernAccent")
+            else
+                star.TextColor3 = self.library.Theme.TextColor
+                star.TextTransparency = 0.55
+                self.library:_bindTheme(star, "TextColor3", "TextColor")
             end
+            tween(star, 0.14, { TextSize = nextPin and 14 or 12 }, nil, nil, self.library)
+            task.delay(0.14, function()
+                if star.Parent then
+                    tween(star, 0.12, { TextSize = 12 }, nil, nil, self.library)
+                end
+            end)
         end
         if self.library and self.library._repackNav then
             self.library:_repackNav()
@@ -8571,7 +8604,173 @@ function Venyx.new(options)
         self:SetStatusBar(true)
     end
     self:EnableMobileSupport(self._mobileEnabled)
+    if options.loadingScreen then
+        local lsOpts = type(options.loadingScreen) == "table" and options.loadingScreen or {}
+        if self._main then self._main.Visible = false end
+        self:ShowLoadingScreen(lsOpts)
+    end
     return self
+end
+
+
+-- [OPT:UX] Sleek Classic-Venyx Loading Screen with smooth fade/scale & progress bar.
+function UI:ShowLoadingScreen(options)
+    if self._destroyed or not self._gui then return nil end
+    options = type(options) == "table" and options or {}
+    local titleText = tostring(options.title or self._title or "Venyx Hub")
+    local subtitleText = tostring(options.subtitle or ("FastBoot " .. tostring(Venyx.Version)))
+    local duration = tonumber(options.duration) or 1.4
+    local steps = type(options.steps) == "table" and options.steps or {
+        "Initializing UI engine...",
+        "Loading themes & icons...",
+        "Preparing components...",
+        "Ready!",
+    }
+
+    local backdrop = create("Frame", self._gui, {
+        Name = "VenyxLoadingScreen",
+        BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 1, 0),
+        ZIndex = 90,
+    })
+
+    local card = create("Frame", backdrop, {
+        Name = "LoadingCard",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.5, 0, 0.5, 0),
+        Size = UDim2.new(0, 300, 0, 126),
+        BackgroundColor3 = self.Theme.Background,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ZIndex = 91,
+    })
+    create("UICorner", card, { CornerRadius = UDim.new(0, 8) })
+    local cardStroke = create("UIStroke", card, {
+        Color = self.Theme.ModernAccent,
+        Thickness = 1.2,
+        Transparency = 1,
+    })
+    local cardScale = create("UIScale", card, { Scale = 0.92 })
+    self:_bindTheme(card, "BackgroundColor3", "Background")
+    self:_bindTheme(cardStroke, "Color", "ModernAccent")
+
+    local titleLbl = makeText(card, titleText, 18, self.Theme.TextColor, Enum.Font.GothamBold, Enum.TextXAlignment.Center)
+    titleLbl.Position = UDim2.new(0, 16, 0, 20)
+    titleLbl.Size = UDim2.new(1, -32, 0, 24)
+    titleLbl.TextTransparency = 1
+    titleLbl.ZIndex = 92
+    self:_bindTheme(titleLbl, "TextColor3", "TextColor")
+
+    local subLbl = makeText(card, subtitleText, 11, self.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Center)
+    subLbl.Position = UDim2.new(0, 16, 0, 44)
+    subLbl.Size = UDim2.new(1, -32, 0, 16)
+    subLbl.TextTransparency = 1
+    subLbl.ZIndex = 92
+    self:_bindTheme(subLbl, "TextColor3", "TextColor")
+
+    local barBg = create("Frame", card, {
+        Name = "BarBg",
+        Position = UDim2.new(0, 22, 0, 74),
+        Size = UDim2.new(1, -44, 0, 6),
+        BackgroundColor3 = self.Theme.LightContrast,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+        ZIndex = 92,
+    })
+    create("UICorner", barBg, { CornerRadius = UDim.new(1, 0) })
+    self:_bindTheme(barBg, "BackgroundColor3", "LightContrast")
+
+    local barFill = create("Frame", barBg, {
+        Name = "BarFill",
+        Size = UDim2.new(0, 0, 1, 0),
+        BackgroundColor3 = self.Theme.ModernAccent,
+        BorderSizePixel = 0,
+        ZIndex = 93,
+    })
+    create("UICorner", barFill, { CornerRadius = UDim.new(1, 0) })
+    self:_bindTheme(barFill, "BackgroundColor3", "ModernAccent")
+
+    local statusLbl = makeText(card, steps[1] or "Loading...", 10, self.Theme.TextColor, Enum.Font.GothamMedium, Enum.TextXAlignment.Center)
+    statusLbl.Position = UDim2.new(0, 16, 0, 88)
+    statusLbl.Size = UDim2.new(1, -32, 0, 16)
+    statusLbl.TextTransparency = 1
+    statusLbl.ZIndex = 92
+    self:_bindTheme(statusLbl, "TextColor3", "TextColor")
+
+    local pctLbl = makeText(card, "0%", 10, self.Theme.TextColor, Enum.Font.GothamSemibold, Enum.TextXAlignment.Right)
+    pctLbl.Position = UDim2.new(1, -60, 0, 58)
+    pctLbl.Size = UDim2.new(0, 38, 0, 14)
+    pctLbl.TextTransparency = 1
+    pctLbl.ZIndex = 92
+    self:_bindTheme(pctLbl, "TextColor3", "TextColor")
+
+    -- Smooth fade & scale in
+    tween(backdrop, 0.25, { BackgroundTransparency = 0.45 }, nil, nil, uiSelf)
+    tween(card, 0.28, { BackgroundTransparency = 0.04 }, nil, nil, uiSelf)
+    tween(cardStroke, 0.28, { Transparency = 0.35 }, nil, nil, uiSelf)
+    tween(cardScale, 0.3, { Scale = 1 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out, self)
+    tween(titleLbl, 0.28, { TextTransparency = 0 }, nil, nil, uiSelf)
+    tween(subLbl, 0.28, { TextTransparency = 0.3 }, nil, nil, uiSelf)
+    tween(barBg, 0.28, { BackgroundTransparency = 0 }, nil, nil, uiSelf)
+    tween(statusLbl, 0.28, { TextTransparency = 0.2 }, nil, nil, uiSelf)
+    tween(pctLbl, 0.28, { TextTransparency = 0.2 }, nil, nil, uiSelf)
+
+    local uiSelf = self
+    local closed = false
+    local loaderHandle = {}
+
+    function loaderHandle:Update(percent, text)
+        if closed or not backdrop.Parent then return end
+        local p = math.clamp(tonumber(percent) or 0, 0, 1)
+        tween(barFill, 0.22, { Size = UDim2.new(p, 0, 1, 0) }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, uiSelf)
+        pctLbl.Text = tostring(math.floor(p * 100 + 0.5)) .. "%"
+        if text ~= nil then statusLbl.Text = tostring(text) end
+    end
+
+    function loaderHandle:Close()
+        if closed then return end
+        closed = true
+        tween(cardScale, 0.24, { Scale = 0.94 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In, uiSelf)
+        tween(card, 0.22, { BackgroundTransparency = 1 }, nil, nil, uiSelf)
+        tween(cardStroke, 0.22, { Transparency = 1 }, nil, nil, uiSelf)
+        tween(titleLbl, 0.2, { TextTransparency = 1 }, nil, nil, uiSelf)
+        tween(subLbl, 0.2, { TextTransparency = 1 }, nil, nil, uiSelf)
+        tween(barBg, 0.2, { BackgroundTransparency = 1 }, nil, nil, uiSelf)
+        tween(barFill, 0.2, { BackgroundTransparency = 1 }, nil, nil, uiSelf)
+        tween(statusLbl, 0.2, { TextTransparency = 1 }, nil, nil, uiSelf)
+        tween(pctLbl, 0.2, { TextTransparency = 1 }, nil, nil, uiSelf)
+        tween(backdrop, 0.28, { BackgroundTransparency = 1 }, nil, nil, uiSelf)
+        if uiSelf._main and not uiSelf._destroyed and not uiSelf._collapsed then
+            uiSelf._main.Visible = true
+        end
+        task.delay(0.3, function()
+            if backdrop and backdrop.Parent then
+                backdrop:Destroy()
+            end
+        end)
+        if type(options.onComplete) == "function" then
+            safeCall(options.onComplete)
+        end
+    end
+
+    if options.autoClose ~= false then
+        task.spawn(function()
+            local count = math.max(1, #steps)
+            local stepWait = math.max(0.12, duration / count)
+            for i, msg in ipairs(steps) do
+                if closed or self._destroyed then return end
+                loaderHandle:Update(i / count, msg)
+                task.wait(stepWait)
+            end
+            task.wait(0.15)
+            loaderHandle:Close()
+        end)
+    end
+
+    return loaderHandle
 end
 
 -- Backwards-friendly aliases and public API metadata.
