@@ -1228,15 +1228,44 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
     end
     handle.addGear = handle.AddGear
 
-    -- [OPT:UX] Per-component Info Tooltip ("i" badge; hover or click/tap to show details beside component).
+    -- [OPT:UX] Per-component Info Tooltip ("i" badge; aligned to title text, tooltip centered beside badge).
     function handle:AddInfo(infoText)
         if not infoText or tostring(infoText) == "" or not self.Instance then return self end
         if self._infoBtn then return self end
         local textStr = tostring(infoText)
         local titleLbl = self._titleLabel or self.Instance:FindFirstChild("Title")
-        local badgeAnchor = Vector2.new(1, 0.5)
-        local badgePos = UDim2.new(1, getAccessoryRightOffset(self, "info"), 0.5, 0)
-        if titleLbl and titleLbl:IsA("TextLabel") then
+        local badgeParent = (titleLbl and titleLbl:IsA("TextLabel") and titleLbl.Parent) or self.Instance
+
+        local infoBtn = create("TextButton", badgeParent, {
+            Name = "InfoBadge",
+            AnchorPoint = Vector2.new(0, 0.5),
+            Position = UDim2.new(1, getAccessoryRightOffset(self, "info"), 0.5, 0),
+            Size = UDim2.new(0, 14, 0, 14),
+            BackgroundColor3 = ui.Theme.LightContrast,
+            BackgroundTransparency = 0.15,
+            BorderSizePixel = 0,
+            AutoButtonColor = false,
+            Font = Enum.Font.GothamBold,
+            Text = "i",
+            TextColor3 = ui.Theme.TextColor,
+            TextSize = 9,
+            ZIndex = math.max(6, (titleLbl and titleLbl.ZIndex or 3) + 2),
+        })
+        create("UICorner", infoBtn, { CornerRadius = UDim.new(1, 0) })
+        ui:_bindTheme(infoBtn, "BackgroundColor3", "LightContrast")
+        ui:_bindTheme(infoBtn, "TextColor3", "TextColor")
+        self._infoBtn = infoBtn
+
+        local function positionBadge()
+            if not infoBtn.Parent then return end
+            if self._gearBtn then
+                self._gearBtn.Position = UDim2.new(1, getAccessoryRightOffset(self, "gear"), 0.5, 0)
+            end
+            if not (titleLbl and titleLbl:IsA("TextLabel")) then
+                infoBtn.AnchorPoint = Vector2.new(1, 0.5)
+                infoBtn.Position = UDim2.new(1, getAccessoryRightOffset(self, "info"), 0.5, 0)
+                return
+            end
             local okSz, sz = pcall(function()
                 return TextService:GetTextSize(
                     titleLbl.Text,
@@ -1249,102 +1278,68 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
             local tPos = titleLbl.Position
             local tSize = titleLbl.Size
             local tAnchor = titleLbl.AnchorPoint
-            -- Measure vertical center matching the title line (supports tall controls like RangeSlider/SegmentedControl!)
+
+            -- Always compute the exact vertical center of the title label regardless of Scale/Offset combo
+            local parentH = (badgeParent.AbsoluteSize and badgeParent.AbsoluteSize.Y > 0) and badgeParent.AbsoluteSize.Y or 30
             local yScale = tPos.Y.Scale
             local yOff = tPos.Y.Offset
-            if tSize.Y.Scale == 0 and tSize.Y.Offset > 0 then
+            if tSize.Y.Scale > 0 then
+                yScale = yScale + (0.5 - tAnchor.Y) * tSize.Y.Scale
+                yOff = yOff + (0.5 - tAnchor.Y) * tSize.Y.Offset
+            elseif tSize.Y.Offset > 0 then
                 yOff = yOff + (0.5 - tAnchor.Y) * tSize.Y.Offset
             end
-            local xOff = tPos.X.Offset + math.floor(textW) + 6
-            if self._gearBtn then
-                self._gearBtn.Position = UDim2.new(1, getAccessoryRightOffset(self, "gear"), 0.5, 0)
-            end
-            badgeAnchor = Vector2.new(0, 0.5)
-            badgePos = UDim2.new(tPos.X.Scale, math.min(xOff, 240), yScale, yOff)
-        end
-        local infoBtn = create("TextButton", self.Instance, {
-            Name = "InfoBadge",
-            AnchorPoint = badgeAnchor,
-            Position = badgePos,
-            Size = UDim2.new(0, 15, 0, 15),
-            BackgroundColor3 = ui.Theme.LightContrast,
-            BackgroundTransparency = 0.2,
-            BorderSizePixel = 0,
-            AutoButtonColor = false,
-            Font = Enum.Font.GothamBold,
-            Text = "i",
-            TextColor3 = ui.Theme.TextColor,
-            TextSize = 10,
-            ZIndex = 6,
-        })
-        create("UICorner", infoBtn, { CornerRadius = UDim.new(1, 0) })
-        ui:_bindTheme(infoBtn, "BackgroundColor3", "LightContrast")
-        ui:_bindTheme(infoBtn, "TextColor3", "TextColor")
-        self._infoBtn = infoBtn
+            -- Guard against top-anchored tall containers where title spans height
+            local centerPx = yScale * parentH + yOff
+            if centerPx < 8 then centerPx = 14 end
 
-        local tip = nil
+            -- Centered text (e.g. HoldButton) places badge cleanly on right side
+            if titleLbl.TextXAlignment == Enum.TextXAlignment.Center then
+                infoBtn.AnchorPoint = Vector2.new(1, 0.5)
+                infoBtn.Position = UDim2.new(1, -10, 0, math.floor(centerPx + 0.5))
+                return
+            end
+
+            -- Left-aligned text places badge snugly 6px after the end of the text
+            local xScale = tPos.X.Scale
+            local xOff = tPos.X.Offset + math.ceil(textW) + 6
+            local parentW = (badgeParent.AbsoluteSize and badgeParent.AbsoluteSize.X > 0) and badgeParent.AbsoluteSize.X or 280
+            local maxRight = math.max(40, parentW - 24)
+            local estX = xScale * parentW + xOff
+            if estX > maxRight then
+                xScale = 0
+                xOff = maxRight - 14
+            end
+            infoBtn.AnchorPoint = Vector2.new(0, 0.5)
+            infoBtn.Position = UDim2.new(xScale, math.floor(xOff + 0.5), 0, math.floor(centerPx + 0.5))
+        end
+
+        positionBadge()
+        if titleLbl and titleLbl:IsA("TextLabel") then
+            self:_track(titleLbl:GetPropertyChangedSignal("Text"):Connect(positionBadge))
+        end
+        if badgeParent:IsA("GuiObject") then
+            self:_track(badgeParent:GetPropertyChangedSignal("AbsoluteSize"):Connect(positionBadge))
+        end
+
+        local tip, tipStroke, tipLbl
         local tipOpen = false
         local tok = 0
-
-        local function showTip()
-            if tipOpen or ui._destroyed then return end
-            tipOpen = true
-            tok += 1
-            if not tip then
-                tip = create("Frame", ui._gui, {
-                    Name = "VenyxInfoTooltip",
-                    BackgroundColor3 = ui.Theme.Background,
-                    BackgroundTransparency = 0.05,
-                    BorderSizePixel = 0,
-                    AutomaticSize = Enum.AutomaticSize.XY,
-                    Visible = false,
-                    ZIndex = 48,
-                })
-                create("UICorner", tip, { CornerRadius = UDim.new(0, 5) })
-                create("UIStroke", tip, {
-                    Color = ui.Theme.ModernAccent,
-                    Thickness = 1,
-                    Transparency = 0.45,
-                })
-                create("UIPadding", tip, {
-                    PaddingTop = UDim.new(0, 5),
-                    PaddingBottom = UDim.new(0, 5),
-                    PaddingLeft = UDim.new(0, 8),
-                    PaddingRight = UDim.new(0, 8),
-                })
-                local lbl = makeText(tip, textStr, 11, ui.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
-                lbl.AutomaticSize = Enum.AutomaticSize.XY
-                lbl.TextWrapped = true
-                lbl.Size = UDim2.new(0, 0, 0, 0)
-                lbl.ZIndex = 49
-                local constraint = Instance.new("UISizeConstraint")
-                constraint.MaxSize = Vector2.new(210, 120)
-                constraint.Parent = lbl
-                ui:_bindTheme(tip, "BackgroundColor3", "Background")
-                ui:_bindTheme(lbl, "TextColor3", "TextColor")
-                ui._overlays = ui._overlays or {}
-                ui._overlays[tip] = true
-            end
-            local absPos = infoBtn.AbsolutePosition
-            local absSize = infoBtn.AbsoluteSize
-            local cam = Workspace.CurrentCamera
-            local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-            local x = absPos.X + absSize.X + 6
-            if x + 216 > vp.X then x = math.max(8, absPos.X - 216) end
-            local y = math.clamp(absPos.Y - 4, 8, math.max(8, vp.Y - 60))
-            tip.Position = UDim2.new(0, x, 0, y)
-            tip.BackgroundTransparency = 0.6
-            tip.Visible = true
-            tween(tip, 0.14, { BackgroundTransparency = 0.05 }, nil, nil, ui)
-        end
+        local padX, padY = 9, 6
+        local maxContentW = 210
 
         local function hideTip()
             if not tipOpen then return end
             tipOpen = false
             tok += 1
             local myTok = tok
+            if ui._activeTooltip == hideTip then
+                ui._activeTooltip = nil
+            end
             if tip and tip.Parent then
                 tween(tip, 0.12, { BackgroundTransparency = 1 }, nil, nil, ui)
+                if tipLbl then tween(tipLbl, 0.1, { TextTransparency = 1 }, nil, nil, ui) end
+                if tipStroke then tween(tipStroke, 0.1, { Transparency = 1 }, nil, nil, ui) end
                 task.delay(0.13, function()
                     if myTok == tok and not tipOpen and tip and tip.Parent then
                         tip.Visible = false
@@ -1353,11 +1348,93 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
             end
         end
 
+        local function showTip()
+            if tipOpen or ui._destroyed then return end
+            if ui._activeTooltip and ui._activeTooltip ~= hideTip then
+                pcall(ui._activeTooltip)
+            end
+            ui._activeTooltip = hideTip
+            tipOpen = true
+            tok += 1
+
+            local okText, textSz = pcall(function()
+                return TextService:GetTextSize(textStr, 11, Enum.Font.Gotham, Vector2.new(maxContentW, 300))
+            end)
+            local contentW = math.clamp((okText and textSz) and math.ceil(textSz.X) or 160, 40, maxContentW)
+            local contentH = math.max(14, (okText and textSz) and math.ceil(textSz.Y) or 16)
+            local tipW = contentW + padX * 2
+            local tipH = contentH + padY * 2
+
+            if not tip then
+                tip = create("Frame", ui._gui, {
+                    Name = "VenyxInfoTooltip",
+                    BackgroundColor3 = ui.Theme.Background,
+                    BackgroundTransparency = 1,
+                    BorderSizePixel = 0,
+                    Size = UDim2.new(0, tipW, 0, tipH),
+                    Visible = false,
+                    ZIndex = 48,
+                })
+                create("UICorner", tip, { CornerRadius = UDim.new(0, 5) })
+                tipStroke = create("UIStroke", tip, {
+                    Color = ui.Theme.ModernAccent,
+                    Thickness = 1,
+                    Transparency = 1,
+                })
+                tipLbl = makeText(tip, textStr, 11, ui.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
+                tipLbl.Position = UDim2.new(0, padX, 0, padY)
+                tipLbl.Size = UDim2.new(0, contentW, 0, contentH)
+                tipLbl.TextWrapped = true
+                tipLbl.TextYAlignment = Enum.TextYAlignment.Center
+                tipLbl.TextTransparency = 1
+                tipLbl.ZIndex = 49
+                ui:_bindTheme(tip, "BackgroundColor3", "Background")
+                ui:_bindTheme(tipStroke, "Color", "ModernAccent")
+                ui:_bindTheme(tipLbl, "TextColor3", "TextColor")
+                ui._overlays = ui._overlays or {}
+                ui._overlays[tip] = true
+            else
+                tip.Size = UDim2.new(0, tipW, 0, tipH)
+                tipLbl.Size = UDim2.new(0, contentW, 0, contentH)
+                tipLbl.Text = textStr
+            end
+
+            -- Position vertically centered next to the 'i' badge, flipping left if near screen edge
+            local absPos = infoBtn.AbsolutePosition
+            local absSize = infoBtn.AbsoluteSize
+            local cam = Workspace.CurrentCamera
+            local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+            local gap = 7
+            local x = absPos.X + absSize.X + gap
+            if x + tipW + 8 > vp.X then
+                x = math.max(8, absPos.X - tipW - gap)
+            end
+            local badgeCenterY = absPos.Y + absSize.Y * 0.5
+            local y = math.clamp(badgeCenterY - tipH * 0.5, 8, math.max(8, vp.Y - tipH - 8))
+            tip.Position = UDim2.new(0, math.floor(x + 0.5), 0, math.floor(y + 0.5))
+            tip.BackgroundTransparency = 0.65
+            tipLbl.TextTransparency = 0.6
+            tipStroke.Transparency = 0.8
+            tip.Visible = true
+            tween(tip, 0.14, { BackgroundTransparency = 0.04 }, nil, nil, ui)
+            tween(tipLbl, 0.14, { TextTransparency = 0 }, nil, nil, ui)
+            tween(tipStroke, 0.14, { Transparency = 0.45 }, nil, nil, ui)
+        end
+
         self:_track(infoBtn.MouseEnter:Connect(showTip))
         self:_track(infoBtn.MouseLeave:Connect(hideTip))
         self:_track(infoBtn.Activated:Connect(function()
             if tipOpen then hideTip() else showTip() end
         end))
+        local origDestroy = self.Destroy
+        function self:Destroy()
+            if tipOpen then hideTip() end
+            if tip and tip.Parent then
+                if ui._overlays then ui._overlays[tip] = nil end
+                tip:Destroy()
+            end
+            origDestroy(self)
+        end
         return self
     end
     handle.addInfo = handle.AddInfo
