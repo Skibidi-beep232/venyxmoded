@@ -1174,14 +1174,42 @@ local function makeHandle(section, title, root, valueType)
         if not infoText or tostring(infoText) == "" or not self.Instance then return self end
         if self._infoBtn then return self end
         local textStr = tostring(infoText)
-        local rightPad = getAccessoryRightOffset(self, "info")
+        local titleLbl = self._titleLabel or self.Instance:FindFirstChild("Title")
+        local badgeAnchor = Vector2.new(1, 0.5)
+        local badgePos = UDim2.new(1, getAccessoryRightOffset(self, "info"), 0.5, 0)
+        if titleLbl and titleLbl:IsA("TextLabel") then
+            local okSz, sz = pcall(function()
+                return TextService:GetTextSize(
+                    titleLbl.Text,
+                    titleLbl.TextSize,
+                    titleLbl.Font,
+                    Vector2.new(260, 40)
+                )
+            end)
+            local textW = (okSz and sz) and sz.X or (#titleLbl.Text * 6.5)
+            local tPos = titleLbl.Position
+            local tSize = titleLbl.Size
+            local tAnchor = titleLbl.AnchorPoint
+            -- Measure vertical center matching the title line (supports tall controls like RangeSlider/SegmentedControl!)
+            local yScale = tPos.Y.Scale
+            local yOff = tPos.Y.Offset
+            if tSize.Y.Scale == 0 and tSize.Y.Offset > 0 then
+                yOff = yOff + (0.5 - tAnchor.Y) * tSize.Y.Offset
+            end
+            local xOff = tPos.X.Offset + math.floor(textW) + 6
+            if self._gearBtn then
+                self._gearBtn.Position = UDim2.new(1, getAccessoryRightOffset(self, "gear"), 0.5, 0)
+            end
+            badgeAnchor = Vector2.new(0, 0.5)
+            badgePos = UDim2.new(tPos.X.Scale, math.min(xOff, 240), yScale, yOff)
+        end
         local infoBtn = create("TextButton", self.Instance, {
             Name = "InfoBadge",
-            AnchorPoint = Vector2.new(1, 0.5),
-            Position = UDim2.new(1, rightPad, 0.5, 0),
-            Size = UDim2.new(0, 16, 0, 16),
+            AnchorPoint = badgeAnchor,
+            Position = badgePos,
+            Size = UDim2.new(0, 15, 0, 15),
             BackgroundColor3 = ui.Theme.LightContrast,
-            BackgroundTransparency = 0.35,
+            BackgroundTransparency = 0.2,
             BorderSizePixel = 0,
             AutoButtonColor = false,
             Font = Enum.Font.GothamBold,
@@ -1242,8 +1270,8 @@ local function makeHandle(section, title, root, valueType)
             local absSize = infoBtn.AbsoluteSize
             local cam = Workspace.CurrentCamera
             local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-            local x = absPos.X + absSize.X + 8
-            if x + 220 > vp.X then x = math.max(8, absPos.X - 220) end
+            local x = absPos.X + absSize.X + 6
+            if x + 216 > vp.X then x = math.max(8, absPos.X - 216) end
             local y = math.clamp(absPos.Y - 4, 8, math.max(8, vp.Y - 60))
             tip.Position = UDim2.new(0, x, 0, y)
             tip.BackgroundTransparency = 0.6
@@ -4513,12 +4541,12 @@ function Section:addRangeSlider(titleOrOptions, defaultMin, defaultMax, minValue
     label.ZIndex = 3
     ui:_bindTheme(label, "TextColor3", "TextColor")
 
-    local valLabel = makeText(root, tostring(curMin) .. " – " .. tostring(curMax), 11, ui.Theme.ModernAccent, Enum.Font.GothamSemibold, Enum.TextXAlignment.Right)
+    local valLabel = makeText(root, tostring(curMin) .. " – " .. tostring(curMax), 11, ui.Theme.TextColor, Enum.Font.GothamSemibold, Enum.TextXAlignment.Right)
     valLabel.AnchorPoint = Vector2.new(1, 0)
     valLabel.Position = UDim2.new(1, -10, 0, 6)
     valLabel.Size = UDim2.new(0, 100, 0, 18)
     valLabel.ZIndex = 3
-    ui:_bindTheme(valLabel, "TextColor3", "ModernAccent")
+    ui:_bindTheme(valLabel, "TextColor3", "TextColor")
 
     local track = create("ImageLabel", root, {
         Name = "Track",
@@ -4537,12 +4565,12 @@ function Section:addRangeSlider(titleOrOptions, defaultMin, defaultMax, minValue
         Name = "ActiveRange",
         BackgroundTransparency = 1,
         Image = VENYX_MODULE_IMAGE,
-        ImageColor3 = ui.Theme.ModernAccent,
+        ImageColor3 = Color3.fromRGB(255, 255, 255),
         ScaleType = Enum.ScaleType.Slice,
         SliceCenter = VENYX_MODULE_SLICE,
         ZIndex = 4,
     })
-    ui:_bindTheme(fill, "ImageColor3", "ModernAccent")
+    ui:_bindTheme(fill, "ImageColor3", "TextColor")
 
     local function makeThumb(name)
         local th = create("ImageButton", track, {
@@ -4678,12 +4706,16 @@ function Section:addSegmentedControl(titleOrOptions, items, defaultValue, callba
         Name = "ActivePill",
         Size = UDim2.new(1 / count, -2, 1, -2),
         Position = UDim2.new(0, 1, 0, 1),
-        BackgroundColor3 = ui.Theme.ModernAccent,
+        BackgroundColor3 = Color3.fromRGB(58, 62, 72),
         BorderSizePixel = 0,
         ZIndex = 4,
     })
     create("UICorner", indicator, { CornerRadius = UDim.new(0, 3) })
-    ui:_bindTheme(indicator, "BackgroundColor3", "ModernAccent")
+    create("UIStroke", indicator, {
+        Color = Color3.fromRGB(255, 255, 255),
+        Thickness = 1,
+        Transparency = 0.65,
+    })
 
     local handle = self:_makeHandle(title, root, "Segmented")
     handle._callback = options.callback
@@ -4799,13 +4831,13 @@ function Section:addStepper(titleOrOptions, defaultValue, minValue, maxValue, st
         TextSize = 13,
         ZIndex = 4,
     })
-    local valLbl = makeText(box, tostring(val), 11, ui.Theme.ModernAccent, Enum.Font.GothamSemibold, Enum.TextXAlignment.Center)
+    local valLbl = makeText(box, tostring(val), 11, ui.Theme.TextColor, Enum.Font.GothamSemibold, Enum.TextXAlignment.Center)
     valLbl.Position = UDim2.new(0, 22, 0, 0)
     valLbl.Size = UDim2.new(1, -44, 1, 0)
     valLbl.ZIndex = 4
     ui:_bindTheme(minusBtn, "TextColor3", "TextColor")
     ui:_bindTheme(plusBtn, "TextColor3", "TextColor")
-    ui:_bindTheme(valLbl, "TextColor3", "ModernAccent")
+    ui:_bindTheme(valLbl, "TextColor3", "TextColor")
 
     local handle = self:_makeHandle(title, root, "Stepper")
     handle._callback = options.callback
@@ -6341,12 +6373,13 @@ function UI:SetProfile(subtitle)
         nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
         nameLbl.ZIndex = 5
         self:_bindTheme(nameLbl, "TextColor3", "TextColor")
-        local subLbl = makeText(card, "", 9, self.Theme.ModernAccent, Enum.Font.Gotham)
+        local subLbl = makeText(card, "", 9, self.Theme.TextColor, Enum.Font.Gotham)
         subLbl.Position = UDim2.new(0, 38, 0, 18)
         subLbl.Size = UDim2.new(1, -42, 0, 12)
+        subLbl.TextTransparency = 0.25
         subLbl.TextTruncate = Enum.TextTruncate.AtEnd
         subLbl.ZIndex = 5
-        self:_bindTheme(subLbl, "TextColor3", "ModernAccent")
+        self:_bindTheme(subLbl, "TextColor3", "TextColor")
         -- [OPT:UX] Player UserId line in profile footer.
         local idLbl = makeText(card, player and ("ID: " .. tostring(player.UserId)) or "ID: -", 9, self.Theme.TextColor, Enum.Font.Gotham)
         idLbl.TextTransparency = 0.35
@@ -7100,15 +7133,15 @@ function Venyx.new(options)
     if authorStr ~= "" then
         metaText = (metaText ~= "" and (metaText .. "  •  ") or "") .. authorStr
     end
-    local subLabel = makeText(topbar, metaText, 10, self.Theme.ModernAccent, Enum.Font.Gotham, Enum.TextXAlignment.Left)
+    local subLabel = makeText(topbar, metaText, 10, self.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
     subLabel.Name = "Subtitle"
     subLabel.Position = UDim2.new(0, 12, 0, 27)
     subLabel.Size = UDim2.new(1, -130, 0, 15)
     subLabel.TextYAlignment = Enum.TextYAlignment.Top
-    subLabel.TextTransparency = 0.15
+    subLabel.TextTransparency = 0.25
     subLabel.TextTruncate = Enum.TextTruncate.AtEnd
     subLabel.ZIndex = 7
-    self:_bindTheme(subLabel, "TextColor3", "ModernAccent")
+    self:_bindTheme(subLabel, "TextColor3", "TextColor")
     self._subtitleLabel = subLabel
     self:_refreshHeaderDecoration()
 
