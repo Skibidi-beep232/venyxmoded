@@ -138,18 +138,56 @@ local THEME_PRESETS = {
     },
 }
 
--- [OPT:UX] Lightweight extensible named icon registry (supports numeric IDs, rbxassetid, or custom URLs).
+-- [OPT:UX][OPT:FASTBOOT] Extensible icon registry with optional Lucide Icons (spritesheet ImageRect) support.
+local LUCIDE_PROVIDER = nil
+local LUCIDE_DEFAULT_SIZE = 48
 local NAMED_ICONS = {
-    home = nil, -- Avoid solid white 9-slice panel; pass a real icon ID if desired
+    home = nil, -- Avoid solid white 9-slice panel; pass a real icon ID or load Lucide
     settings = "rbxassetid://5012544693",
     combat = "rbxassetid://5012544693",
     info = "rbxassetid://5012544693",
 }
-local function registerNamedIcon(name, assetIdOrUrl)
-    if type(name) == "string" and name ~= "" and assetIdOrUrl ~= nil then
-        NAMED_ICONS[name:lower()] = assetIdOrUrl
+
+local function setLucideProvider(moduleOrFn, defaultSize)
+    if type(moduleOrFn) == "table" and type(moduleOrFn.GetAsset) == "function" then
+        LUCIDE_PROVIDER = moduleOrFn
+    elseif type(moduleOrFn) == "function" then
+        LUCIDE_PROVIDER = { GetAsset = moduleOrFn }
+    else
+        LUCIDE_PROVIDER = nil
+    end
+    if tonumber(defaultSize) then
+        LUCIDE_DEFAULT_SIZE = tonumber(defaultSize)
+    end
+    return LUCIDE_PROVIDER ~= nil
+end
+
+local function loadLucideFromUrl(url, defaultSize)
+    if type(url) ~= "string" or url == "" then
+        return false, "Invalid Lucide URL"
+    end
+    local okHttp, body = pcall(function() return game:HttpGet(url) end)
+    if not okHttp or type(body) ~= "string" or #body == 0 then
+        return false, "Failed to download Lucide module"
+    end
+    local fn, compileErr = loadstring(body)
+    if type(fn) ~= "function" then
+        return false, "Lucide compile error: " .. tostring(compileErr)
+    end
+    local okRun, mod = pcall(fn)
+    if not okRun then
+        return false, "Lucide runtime error: " .. tostring(mod)
+    end
+    local okSet = setLucideProvider(mod, defaultSize)
+    return okSet, okSet and mod or "Lucide module missing GetAsset()"
+end
+
+local function registerNamedIcon(name, assetOrSpec)
+    if type(name) == "string" and name ~= "" and assetOrSpec ~= nil then
+        NAMED_ICONS[name:lower()] = assetOrSpec
     end
 end
+
 local function resolveNamedIcon(value)
     if type(value) == "string" then
         local found = NAMED_ICONS[value:lower()]
@@ -480,6 +518,8 @@ Venyx.loadModule = loadModuleLazy
 Venyx.Themes = THEME_PRESETS
 Venyx.registerIcon = registerNamedIcon
 Venyx.resolveIcon = resolveNamedIcon
+Venyx.setLucide = setLucideProvider
+Venyx.loadLucide = loadLucideFromUrl
 
 
 local function safeCall(callback, ...)
@@ -757,6 +797,70 @@ local function normalizeImageAsset(value)
     end
     return nil
 end
+
+-- [OPT:UX] Resolve any icon input into { Image, ImageRectOffset?, ImageRectSize? }:
+--   - "rbxassetid://..." / numeric ID
+--   - Named icon in NAMED_ICONS (registered via Venyx.registerIcon)
+--   - "lucide:<name>" (via Venyx.setLucide / Venyx.loadLucide)
+--   - Spritesheet table { Image/Url, ImageRectOffset, ImageRectSize }
+local function resolveIconAsset(value, sizeOverride)
+    if value == nil then return nil end
+    if type(value) == "string" then
+        local resolved = resolveNamedIcon(value)
+        if resolved ~= value then
+            return resolveIconAsset(resolved, sizeOverride)
+        end
+        local lucideName = value:match("^lucide:([%w_%-]+)$")
+        if lucideName and LUCIDE_PROVIDER then
+            local ok, asset = pcall(LUCIDE_PROVIDER.GetAsset, LUCIDE_PROVIDER, lucideName, sizeOverride or LUCIDE_DEFAULT_SIZE)
+            if ok and type(asset) == "table" then
+                local img = normalizeImageAsset(asset.Url or asset.Image or asset.Id)
+                if img then
+                    return {
+                        Image = img,
+                        ImageRectOffset = asset.ImageRectOffset,
+                        ImageRectSize = asset.ImageRectSize,
+                    }
+                end
+            end
+        end
+        local direct = normalizeImageAsset(value)
+        if direct then
+            return { Image = direct }
+        end
+        return nil
+    elseif type(value) == "number" then
+        local direct = normalizeImageAsset(value)
+        return direct and { Image = direct } or nil
+    elseif type(value) == "table" then
+        local img = normalizeImageAsset(value.Image or value.Url or value.Id or value.image or value.url)
+        if img then
+            return {
+                Image = img,
+                ImageRectOffset = value.ImageRectOffset or value.offset,
+                ImageRectSize = value.ImageRectSize or value.rectSize or value.size,
+            }
+        end
+    end
+    return nil
+end
+
+local function applyIconProps(imageLabel, spec)
+    if not imageLabel or not spec then return end
+    imageLabel.Image = spec.Image or ""
+    if typeof(spec.ImageRectOffset) == "Vector2" then
+        imageLabel.ImageRectOffset = spec.ImageRectOffset
+    else
+        imageLabel.ImageRectOffset = Vector2.zero
+    end
+    if typeof(spec.ImageRectSize) == "Vector2" then
+        imageLabel.ImageRectSize = spec.ImageRectSize
+    else
+        imageLabel.ImageRectSize = Vector2.zero
+    end
+end
+
+Venyx.getIcon = resolveIconAsset
 
 -- [OPT:CPU] Removed per-label pcall closure allocation in makeText().
 local function makeText(parent, text, size, color, font, alignment)
@@ -1181,11 +1285,11 @@ function UI:_setButtonIcon(handle, value)
         return false
     end
 
-    local image = normalizeImageAsset(value)
+    local iconSpec = resolveIconAsset(value)
     local button = handle.Instance
     local label = handle._titleLabel or button:FindFirstChild("Title")
 
-    if not image then
+    if not iconSpec then
         if handle._iconImage and handle._iconImage.Parent then
             handle._iconImage:Destroy()
         end
@@ -1199,7 +1303,7 @@ function UI:_setButtonIcon(handle, value)
     end
 
     if handle._iconImage and handle._iconImage.Parent then
-        handle._iconImage.Image = image
+        applyIconProps(handle._iconImage, iconSpec)
     else
         handle._iconImage = create("ImageLabel", button, {
             Name = "Icon",
@@ -1207,11 +1311,12 @@ function UI:_setButtonIcon(handle, value)
             BorderSizePixel = 0,
             Position = UDim2.new(0, 10, 0.5, -7),
             Size = UDim2.new(0, 14, 0, 14),
-            Image = image,
+            Image = iconSpec.Image,
             ImageColor3 = self.Theme.ModernAccent,
             ImageTransparency = 0.08,
             ZIndex = 4,
         })
+        applyIconProps(handle._iconImage, iconSpec)
         self:_bindTheme(handle._iconImage, "ImageColor3", "ModernAccent")
     end
 
@@ -1227,8 +1332,8 @@ function UI:_setPageIcon(page, value)
     if not page or not page.button or not page.button.Parent then
         return false
     end
-    local image = normalizeImageAsset(value)
-    if not image then
+    local iconSpec = resolveIconAsset(value)
+    if not iconSpec then
         if page.iconImage and page.iconImage.Parent then
             page.iconImage:Destroy()
         end
@@ -1237,7 +1342,7 @@ function UI:_setPageIcon(page, value)
     end
 
     if page.iconImage and page.iconImage.Parent then
-        page.iconImage.Image = image
+        applyIconProps(page.iconImage, iconSpec)
     else
         page.iconImage = create("ImageLabel", page.button, {
             Name = "Icon",
@@ -1245,11 +1350,12 @@ function UI:_setPageIcon(page, value)
             BackgroundTransparency = 1,
             Position = UDim2.new(0, 12, 0.5, 0),
             Size = UDim2.new(0, 16, 0, 16),
-            Image = image,
+            Image = iconSpec.Image,
             ImageColor3 = self.Theme.TextColor,
             ImageTransparency = 0.35,
             ZIndex = 5,
         })
+        applyIconProps(page.iconImage, iconSpec)
         self:_bindTheme(page.iconImage, "ImageColor3", "TextColor")
     end
     if self.focusedPage == page then
@@ -1416,19 +1522,20 @@ function UI:addPage(titleOrOptions, icon)
     self:_bindTheme(indicator, "BackgroundColor3", "ModernAccent")
 
     local image
-    local iconAsset = normalizeImageAsset(pageIcon)
-    if iconAsset then
+    local iconSpec = resolveIconAsset(pageIcon)
+    if iconSpec then
         image = create("ImageLabel", nav, {
             Name = "Icon",
             AnchorPoint = Vector2.new(0, 0.5),
             BackgroundTransparency = 1,
             Position = UDim2.new(0, 12, 0.5, 0),
             Size = UDim2.new(0, 16, 0, 16),
-            Image = iconAsset,
+            Image = iconSpec.Image,
             ImageColor3 = self.Theme.TextColor,
             ImageTransparency = 0.35,
             ZIndex = 5,
         })
+        applyIconProps(image, iconSpec)
         self:_bindTheme(image, "ImageColor3", "TextColor")
     end
 
@@ -1557,12 +1664,36 @@ function UI:addPage(titleOrOptions, icon)
         else
             self._subExpanded = not self._subExpanded
         end
+        local expanded = self._subExpanded
         if self._subChevron then
-            self._subChevron.Text = self._subExpanded and "▾" or "▸"
+            self._subChevron.Text = expanded and "▾" or "▸"
+            tween(self._subChevron, 0.18, { Rotation = expanded and 0 or -90 })
         end
+        self._subAnimToken = (self._subAnimToken or 0) + 1
+        local tok = self._subAnimToken
         for _, sp in ipairs(self._subTabs) do
-            if sp.button then
-                sp.button.Visible = self._subExpanded
+            local btn = sp.button
+            if btn and btn.Parent then
+                btn.ClipsDescendants = true
+                if expanded then
+                    btn.Size = UDim2.new(1, 0, 0, 0)
+                    btn.Visible = true
+                    if sp.titleLabel then
+                        sp.titleLabel.TextTransparency = 1
+                        tween(sp.titleLabel, 0.2, { TextTransparency = (self.library.focusedPage == sp) and 0 or 0.65 })
+                    end
+                    tween(btn, 0.2, { Size = UDim2.new(1, 0, 0, 22) })
+                else
+                    if sp.titleLabel then
+                        tween(sp.titleLabel, 0.14, { TextTransparency = 1 })
+                    end
+                    tween(btn, 0.16, { Size = UDim2.new(1, 0, 0, 0) })
+                    task.delay(0.17, function()
+                        if tok == self._subAnimToken and not self._subExpanded and btn and btn.Parent then
+                            btn.Visible = false
+                        end
+                    end)
+                end
             end
         end
         return self._subExpanded
@@ -1621,23 +1752,13 @@ function UI:SelectPage(pageOrTitle)
         end
     end
 
-    -- Collapse the previously selected sections using the original 0.1s timing.
+    -- [OPT:FASTBOOT] Instant simultaneous page & section switch (zero task.wait blocking!)
     if previous and previous ~= selected then
         previous.lastPosition = previous.container.CanvasPosition.Y
-        for _, oldSection in ipairs(previous.sections) do
-            if oldSection.outer and oldSection.outer.Parent then
-                tween(oldSection.outer, 0.1, { Size = UDim2.new(1, -10, 0, 28) })
-                tween(oldSection.titleLabel, 0.1, { TextTransparency = 1 })
-            end
-        end
-        task.wait(0.1)
-        if token ~= self._pageSelectionToken or self._destroyed then
-            return false
-        end
         previous.container.Visible = false
     end
 
-    -- [OPT:FASTBOOT] Build lazy page only on first open, cache forever after.
+    -- Ensure lazy page is built immediately if user opened it before prewarm finished
     if not selected._built and selected._ensureBuilt then
         selected:_ensureBuilt()
     end
@@ -1647,18 +1768,17 @@ function UI:SelectPage(pageOrTitle)
         selected.container.CanvasPosition = Vector2.new(0, selected.lastPosition)
     end
 
-    -- [OPT:CPU][OPT:GPU][OPT:SCALE] Reveal sections in parallel & flush any Resize deferred while hidden.
+    -- Reveal ALL sections simultaneously in the exact same frame
     for _, newSection in ipairs(selected.sections) do
-        if token ~= self._pageSelectionToken then
+        if token ~= self._pageSelectionToken or self._destroyed then
             return false
         end
         if newSection.outer and newSection.outer.Parent then
-            newSection.outer.ImageTransparency = 1
-            tween(newSection.outer, 0.05, { ImageTransparency = 0 })
-            tween(newSection.titleLabel, 0.1, { TextTransparency = 0 })
-            if newSection._dirtyResize then
-                newSection:_flushResize()
+            newSection.outer.ImageTransparency = 0
+            if newSection.titleLabel then
+                newSection.titleLabel.TextTransparency = 0
             end
+            newSection:_flushResize()
         end
     end
     selected:_flushResize()
@@ -4164,7 +4284,7 @@ function Section:_flushResize()
     end
     local page = self.page
     local ui = page and page.library
-    if ui and ((ui._batchDepth and ui._batchDepth > 0) or (ui._collapsed and ui._autoSleep) or (ui.focusedPage and ui.focusedPage ~= page)) then
+    if ui and ((ui._batchDepth and ui._batchDepth > 0) or (ui._collapsed and ui._autoSleep) or (ui.focusedPage and ui.focusedPage ~= page and not page._isOverlay)) then
         self._dirtyResize = true
         return
     end
@@ -4588,8 +4708,9 @@ function UI:Confirm(title, message, callback)
             SliceCenter = CLASSIC_SLICE,
             ZIndex = 52,
         })
-        local caption = makeText(button, text, 11, self.Theme.TextColor, Enum.Font.GothamSemibold)
+        local caption = makeText(button, text, 11, self.Theme.TextColor, Enum.Font.GothamSemibold, Enum.TextXAlignment.Center)
         caption.Size = UDim2.fromScale(1, 1)
+        caption.TextYAlignment = Enum.TextYAlignment.Center
         caption.ZIndex = 53
         self:_bindTheme(button, "ImageColor3", "DarkContrast")
         self:_bindTheme(caption, "TextColor3", "TextColor")
@@ -5207,10 +5328,16 @@ function UI:CloseSettings()
         })
     end
     if self._settingsOverlayContainer then
-        tween(self._settingsOverlayContainer, 0.16, {
-            Position = UDim2.new(0, 134, 0, 70),
+        if self._settingsOverlayPage then
+            for _, sec in ipairs(self._settingsOverlayPage.sections) do
+                if sec.outer then tween(sec.outer, 0.14, { ImageTransparency = 1 }) end
+                if sec.titleLabel then tween(sec.titleLabel, 0.14, { TextTransparency = 1 }) end
+            end
+        end
+        tween(self._settingsOverlayContainer, 0.18, {
+            Position = UDim2.new(0, 134, 0, 74),
         })
-        task.delay(0.16, function()
+        task.delay(0.19, function()
             if tok == self._settingsAnimToken and not self._settingsOverlayOpen and self._settingsOverlayContainer then
                 self._settingsOverlayContainer.Visible = false
             end
@@ -5272,15 +5399,23 @@ function UI:OpenSettings()
 
         local perfSec = overlayPage:addSection({ title = "Performance", collapsible = true })
         perfSec:addToggle("Low GPU Mode (Hide Glow)", self._lowGpu == true, function(s) self:SetLowGpu(s) end)
+        perfSec:addDropdown("Performance Mode", { "Normal", "Performance", "Ultra" }, self:GetPerformanceMode(), function(mode)
+            self:SetPerformanceMode(mode)
+        end)
         perfSec:addToggle("Reduced Motion (Snap Tweens)", self._reducedMotion == true, function(s) self:SetReducedMotion(s) end)
         perfSec:addToggle("Auto Sleep When Hidden", self._autoSleep == true, function(s) self:SetAutoSleep(s) end)
         perfSec:addToggle("Mobile Support", self._mobileEnabled == true, function(s) self:EnableMobileSupport(s) end)
         perfSec:addButton("Show Perf Stats", function()
             local st = self:GetPerfStats()
-            self:Toast({
+            print(string.format(
+                "[Venyx FastBoot 3.1.0] Mode=%s | Inst=%d | Pool=%d | Virt=%d | Conn=%d | Lazy=%d | FirstPaint=%.4fs",
+                st.PerformanceMode, st.InstanceCount, st.RecycledInstanceCount,
+                st.VirtualizedControls, st.ActiveConnections, st.lazyPagesPending, st.FirstPaintTime
+            ))
+            self:Notify({
                 title = "Perf Stats",
-                subtitle = string.format("Controls:%d | Conns:%d | Lazy:%d | Text:%d",
-                    st.controls, st.activeConnections, st.lazyPagesPending, st.textCacheEntries),
+                text = string.format("Inst:%d | Pool:%d | Virt:%d | Conn:%d | %s",
+                    st.InstanceCount, st.RecycledInstanceCount, st.VirtualizedControls, st.ActiveConnections, st.PerformanceMode),
                 duration = 3.5,
             })
         end)
@@ -5346,17 +5481,33 @@ function UI:OpenSettings()
     if self.focusedPage and self.focusedPage.container then
         self.focusedPage.container.Visible = false
     end
+    if self._settingsOverlayPage then
+        for _, sec in ipairs(self._settingsOverlayPage.sections) do
+            if sec.outer then
+                sec.outer.ImageTransparency = 0.65
+                tween(sec.outer, 0.22, { ImageTransparency = 0 })
+            end
+            if sec.titleLabel then
+                sec.titleLabel.TextTransparency = 0.65
+                tween(sec.titleLabel, 0.22, { TextTransparency = 0 })
+            end
+            sec:Resize(true)
+        end
+        if self._settingsOverlayContainer and self._settingsOverlayPage.layout then
+            self._settingsOverlayContainer.CanvasSize = UDim2.new(0, 0, 0, self._settingsOverlayPage.layout.AbsoluteContentSize.Y + 12)
+        end
+    end
     self._settingsOverlayOpen = true
     self._settingsAnimToken = (self._settingsAnimToken or 0) + 1
     if self._settingsIcon then
-        tween(self._settingsIcon, 0.25, {
+        tween(self._settingsIcon, 0.26, {
             Rotation = 90,
             ImageColor3 = self.Theme.ModernAccent,
         })
     end
-    self._settingsOverlayContainer.Position = UDim2.new(0, 134, 0, 72)
+    self._settingsOverlayContainer.Position = UDim2.new(0, 134, 0, 76)
     self._settingsOverlayContainer.Visible = true
-    tween(self._settingsOverlayContainer, 0.2, {
+    tween(self._settingsOverlayContainer, 0.24, {
         Position = UDim2.new(0, 134, 0, 56),
     })
     return self._settingsOverlayPage
@@ -6264,28 +6415,28 @@ function Venyx.new(options)
     })
     self:_bindTheme(topbar, "ImageColor3", "Accent")
     self._topbar = topbar
-    local titleLabel = makeText(topbar, title, 14, self.Theme.TextColor, Enum.Font.GothamBold)
+    local titleLabel = makeText(topbar, title, 14, self.Theme.TextColor, Enum.Font.GothamBold, Enum.TextXAlignment.Left)
     titleLabel.Name = "Title"
-    titleLabel.Position = UDim2.new(0, 12, 0, 0)
-    titleLabel.Size = UDim2.new(1, -24, 1, 0)
+    titleLabel.Position = UDim2.new(0, 12, 0, 7)
+    titleLabel.Size = UDim2.new(1, -130, 0, 18)
+    titleLabel.TextYAlignment = Enum.TextYAlignment.Top
+    titleLabel.TextTruncate = Enum.TextTruncate.AtEnd
     titleLabel.ZIndex = 7
     self:_bindTheme(titleLabel, "TextColor3", "TextColor")
-    titleLabel.Position = UDim2.new(0, 12, 0, 6)
-    titleLabel.Size = UDim2.new(1, -130, 0, 20)
-    titleLabel.TextTruncate = Enum.TextTruncate.AtEnd
     self._titleLabel = titleLabel
 
-    -- [OPT:UX] Small subtitle & author caption right underneath the TopBar title.
-    local subtitleStr = options.subtitle ~= nil and tostring(options.subtitle) or "Ultra-Scale Edition"
+    -- [OPT:UX] Small subtitle & author caption cleanly separated beneath the TopBar title.
+    local subtitleStr = options.subtitle ~= nil and tostring(options.subtitle) or "FastBoot 3.1.0"
     local authorStr = options.author ~= nil and tostring(options.author) or "by Venyx Modded"
     local metaText = subtitleStr
     if authorStr ~= "" then
         metaText = (metaText ~= "" and (metaText .. "  •  ") or "") .. authorStr
     end
-    local subLabel = makeText(topbar, metaText, 9, self.Theme.ModernAccent, Enum.Font.Gotham)
+    local subLabel = makeText(topbar, metaText, 10, self.Theme.ModernAccent, Enum.Font.Gotham, Enum.TextXAlignment.Left)
     subLabel.Name = "Subtitle"
     subLabel.Position = UDim2.new(0, 12, 0, 27)
     subLabel.Size = UDim2.new(1, -130, 0, 15)
+    subLabel.TextYAlignment = Enum.TextYAlignment.Top
     subLabel.TextTransparency = 0.15
     subLabel.TextTruncate = Enum.TextTruncate.AtEnd
     subLabel.ZIndex = 7
@@ -6381,8 +6532,8 @@ function Venyx.new(options)
     -- [OPT:GC] Sized to stack up to 6 notifications cleanly (6 * 60 + 5 * 7 = 395px).
     local notifications = create("Frame", gui, {
         Name = "Notifications",
-        AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -10, 0, 10),
+        AnchorPoint = Vector2.new(1, 1),
+        Position = UDim2.new(1, -14, 1, -14),
         Size = UDim2.new(0, 300, 0, 410),
         BackgroundTransparency = 1,
         ZIndex = 20,
@@ -6408,8 +6559,9 @@ function Venyx.new(options)
         Visible = false,
         ZIndex = 30,
     })
-    local reopenText = makeText(reopenButton, "V", 13, self.Theme.TextColor, Enum.Font.GothamBold)
+    local reopenText = makeText(reopenButton, "V", 13, self.Theme.TextColor, Enum.Font.GothamBold, Enum.TextXAlignment.Center)
     reopenText.Size = UDim2.fromScale(1, 1)
+    reopenText.TextYAlignment = Enum.TextYAlignment.Center
     reopenText.ZIndex = 31
     self:_bindTheme(reopenButton, "ImageColor3", "DarkContrast")
     self:_bindTheme(reopenText, "TextColor3", "TextColor")
