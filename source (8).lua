@@ -995,12 +995,12 @@ local function makeHandle(section, title, root, valueType)
     -- [OPT:UX][OPT:SCALE] Expandable inline Gear sub-settings attached to ANY control row
     -- (e.g., toggle:AddGear(function(sub) sub:addToggle(...); sub:addDropdown(...) end)).
     -- Lazy-built on first click so unused controls pay ZERO Instance/RAM cost.
-    local function getAccessoryRightOffset(slotKind)
-        local base = (self._type == "Boolean") and -58 or -118
-        if self._type == "Button" then base = -10 end
-        if slotKind == "info" and self._gearBtn then
+    local function getAccessoryRightOffset(target, slotKind)
+        local base = (target._type == "Boolean") and -58 or -118
+        if target._type == "Button" then base = -10 end
+        if slotKind == "info" and target._gearBtn then
             return base - 22
-        elseif slotKind == "gear" and self._infoBtn then
+        elseif slotKind == "gear" and target._infoBtn then
             return base - 22
         end
         return base
@@ -1011,7 +1011,7 @@ local function makeHandle(section, title, root, valueType)
         if type(builderFn) ~= "function" or not self.Instance then return self end
         if self._gearBtn then return self end
 
-        local rightPad = getAccessoryRightOffset("gear")
+        local rightPad = getAccessoryRightOffset(self, "gear")
         local gearBtn = create("ImageButton", self.Instance, {
             Name = "ExpandGear",
             AnchorPoint = Vector2.new(1, 0.5),
@@ -1174,7 +1174,7 @@ local function makeHandle(section, title, root, valueType)
         if not infoText or tostring(infoText) == "" or not self.Instance then return self end
         if self._infoBtn then return self end
         local textStr = tostring(infoText)
-        local rightPad = getAccessoryRightOffset("info")
+        local rightPad = getAccessoryRightOffset(self, "info")
         local infoBtn = create("TextButton", self.Instance, {
             Name = "InfoBadge",
             AnchorPoint = Vector2.new(1, 0.5),
@@ -1946,15 +1946,17 @@ function UI:SelectPage(pageOrTitle)
         selected.container.CanvasPosition = Vector2.new(0, selected.lastPosition)
     end
 
-    -- Reveal ALL sections simultaneously in the exact same frame
+    -- Reveal ALL sections simultaneously in parallel with smooth fade-in (zero task.wait blocking!)
     for _, newSection in ipairs(selected.sections) do
         if token ~= self._pageSelectionToken or self._destroyed then
             return false
         end
         if newSection.outer and newSection.outer.Parent then
-            newSection.outer.ImageTransparency = 0
+            newSection.outer.ImageTransparency = 0.55
+            tween(newSection.outer, 0.2, { ImageTransparency = 0 }, nil, nil, self)
             if newSection.titleLabel then
-                newSection.titleLabel.TextTransparency = 0
+                newSection.titleLabel.TextTransparency = 0.55
+                tween(newSection.titleLabel, 0.2, { TextTransparency = 0 }, nil, nil, self)
             end
             newSection:_flushResize()
         end
