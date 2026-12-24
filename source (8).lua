@@ -1571,6 +1571,9 @@ function UI:addPage(titleOrOptions, icon)
     if #self.pages == 1 then
         self:SelectPage(page)
     end
+    if isLazy and self._autoPrewarm and self._schedulePrewarm then
+        self:_schedulePrewarm()
+    end
     return page
 end
 
@@ -4783,6 +4786,9 @@ function UI:Destroy()
         pcall(self._activeNotification)
         self._activeNotification = nil
     end
+    self._prewarmRunning = false
+    self._prewarmScheduled = false
+    self._prewarmHandle = nil
     if self._chunkTasks then
         for taskHandle in pairs(self._chunkTasks) do
             pcall(function() taskHandle:Cancel() end)
@@ -4948,6 +4954,69 @@ function UI:BuildChunked(tasks, budgetMs, onDone)
         end
     end)
     return handle
+end
+
+-- [OPT:FASTBOOT] Prewarm unbuilt lazy pages in the background right after startup finishes,
+-- using BuildChunked (frame-budgeted yielding) so every tab opens instantly when clicked later.
+function UI:PrewarmLazyPages(budgetMs, onDone)
+    if self._destroyed then return nil end
+    if self._prewarmRunning and self._prewarmHandle and self._prewarmHandle.Cancel then
+        self._prewarmHandle:Cancel()
+    end
+    local tasks = {}
+    for _, page in ipairs(self.pages) do
+        if page and not page._destroyed and not page._built and page._ensureBuilt then
+            tasks[#tasks + 1] = function()
+                if not self._destroyed and not page._destroyed and not page._built then
+                    page:_ensureBuilt()
+                end
+            end
+        end
+    end
+    if #tasks == 0 then
+        self._prewarmRunning = false
+        if type(onDone) == "function" then safeCall(onDone, 0) end
+        return nil
+    end
+    self._prewarmRunning = true
+    local handle
+    handle = self:BuildChunked(tasks, budgetMs or self._frameBudgetMs or 4, function(elapsed)
+        self._prewarmRunning = false
+        if self._prewarmHandle == handle then
+            self._prewarmHandle = nil
+        end
+        -- Check if more lazy pages were added while prewarming
+        local hasMore = false
+        for _, p in ipairs(self.pages) do
+            if p and not p._destroyed and not p._built then
+                hasMore = true
+                break
+            end
+        end
+        if hasMore and self._autoPrewarm and not self._destroyed then
+            self:_schedulePrewarm()
+        elseif type(onDone) == "function" then
+            safeCall(onDone, elapsed)
+        end
+    end)
+    self._prewarmHandle = handle
+    return handle
+end
+
+function UI:_schedulePrewarm()
+    if self._destroyed or self._prewarmScheduled or not self._autoPrewarm then
+        return
+    end
+    self._prewarmScheduled = true
+    -- Yield one frame so synchronous addPage() calls finish first (instant First Paint!),
+    -- then gradually build remaining lazy pages in the background without blocking input.
+    task.defer(function()
+        if self._destroyed then return end
+        RunService.Heartbeat:Wait()
+        self._prewarmScheduled = false
+        if self._destroyed or not self._autoPrewarm then return end
+        self:PrewarmLazyPages(self._frameBudgetMs or 4)
+    end)
 end
 
 -- [OPT:FASTBOOT][OPT:IO] Cache-first async asset preloader that waits for ALL downloads (or timeout).
@@ -5943,6 +6012,8 @@ function UI:GetPerfStats()
         AssetCacheHits = ASSET_CACHE_HITS,
         AssetCacheMisses = ASSET_CACHE_MISSES,
         PerformanceMode = self._performanceMode or "Normal",
+        AutoPrewarm = self._autoPrewarm == true,
+        PrewarmRunning = self._prewarmRunning == true,
         -- Legacy fields preserved
         activeConnections = connCount,
         activeKeybinds = #self._keybinds,
@@ -6006,6 +6077,10 @@ function Venyx.new(options)
         _themeBuckets = {}, -- [OPT:SCALE] Per-key weak buckets for O(K) setTheme()
         _dirtyThemeKeys = {}, -- [OPT:SCALE] Deferred theme repaints while UI is sleeping
         _autoSleep = options.autoSleep ~= false, -- [OPT:SCALE] Skip layout/theme work while hidden
+        _autoPrewarm = options.autoPrewarm ~= false, -- [OPT:FASTBOOT] Prewarm lazy pages after initial script load
+        _prewarmScheduled = false,
+        _prewarmRunning = false,
+        _prewarmHandle = nil,
         _batchDepth = 0, -- [OPT:SCALE] Supports BeginBatch()/EndBatch() for massive hubs
         _state = {}, -- [OPT:SCALE] Headless state store decoupled from UI Instances
         _stateListeners = {},
