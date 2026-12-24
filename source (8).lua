@@ -898,7 +898,62 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
     }
     ui._controls[key] = handle
     handle.Options.title = tostring(title or "Control")
+    handle._pinned = false
+    handle._baseLayoutOrder = #section._handles + 1
+    if root and root:IsA("GuiObject") then
+        root.LayoutOrder = handle._baseLayoutOrder
+    end
     table.insert(section._handles, handle)
+
+    function handle:IsPinned()
+        return self._pinned == true
+    end
+
+    function handle:SetPinned(pinned)
+        local nextPin = pinned == true
+        if self._pinned == nextPin then return self end
+        self._pinned = nextPin
+        if root and root:IsA("GuiObject") then
+            if nextPin then
+                ui._pinOrderCounter = (ui._pinOrderCounter or 0) + 1
+                root.LayoutOrder = -1000 + ui._pinOrderCounter
+                local marker = root:FindFirstChild("VenyxPinMarker")
+                if not marker then
+                    marker = create("Frame", root, {
+                        Name = "VenyxPinMarker",
+                        BackgroundColor3 = ui.Theme.ModernAccent,
+                        BorderSizePixel = 0,
+                        Position = UDim2.new(0, 1, 0, 4),
+                        Size = UDim2.new(0, 2, 1, -8),
+                        ZIndex = (root.ZIndex or 2) + 4,
+                    })
+                    create("UICorner", marker, { CornerRadius = UDim.new(1, 0) })
+                    ui:_bindTheme(marker, "BackgroundColor3", "ModernAccent")
+                end
+                marker.Visible = true
+            else
+                root.LayoutOrder = self._baseLayoutOrder or 1
+                local marker = root:FindFirstChild("VenyxPinMarker")
+                if marker then marker.Visible = false end
+            end
+        end
+        if self._section and self._section.Resize then
+            self._section:Resize()
+        end
+        return self
+    end
+
+    function handle:TogglePin()
+        return self:SetPinned(not self._pinned)
+    end
+
+    function handle:Pin()
+        return self:SetPinned(true)
+    end
+
+    function handle:Unpin()
+        return self:SetPinned(false)
+    end
 
     -- [OPT:MEMORY] O(1) hash-set tracking eliminates O(N^2) reverse linear scan on disconnect.
     function handle:_track(connection)
@@ -1709,6 +1764,11 @@ function UI:addPage(titleOrOptions, icon)
         ZIndex = 4,
         LayoutOrder = #self.pages + 1,
     })
+    self:_connect(nav.MouseButton2Click, function()
+        if not page._parentPage and page.TogglePin then
+            page:TogglePin()
+        end
+    end)
     local navTitle = makeText(nav, title, 12, self.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
     navTitle.Name = "Title"
     navTitle.AnchorPoint = Vector2.new(0, 0.5)
@@ -1849,21 +1909,51 @@ function UI:addPage(titleOrOptions, icon)
         end
 
         table.insert(self._subTabs, subPage)
-        -- Re-pack LayoutOrder cleanly so sub-tabs always stay directly beneath their parent tab
-        local order = 0
-        for _, p in ipairs(self.library.pages) do
-            if not p._parentPage then
-                order += 1
-                p.button.LayoutOrder = order
-                if p._subTabs then
-                    for _, sp in ipairs(p._subTabs) do
-                        order += 1
-                        sp.button.LayoutOrder = order
-                    end
-                end
-            end
+        if self.library._repackNav then
+            self.library:_repackNav()
         end
         return subPage
+    end
+
+    function page:IsPinned()
+        return self._pinned == true
+    end
+
+    function page:SetPinned(pinned)
+        if self._parentPage then return self end
+        local nextPin = pinned == true
+        self._pinned = nextPin
+        if self.button then
+            local badge = self.button:FindFirstChild("PinBadge")
+            if nextPin then
+                if not badge then
+                    badge = create("TextLabel", self.button, {
+                        Name = "PinBadge",
+                        BackgroundTransparency = 1,
+                        AnchorPoint = Vector2.new(1, 0.5),
+                        Position = UDim2.new(1, self._subChevron and -22 or -8, 0.5, 0),
+                        Size = UDim2.new(0, 14, 0, 14),
+                        Font = Enum.Font.GothamBold,
+                        Text = "★",
+                        TextSize = 10,
+                        TextColor3 = self.library.Theme.ModernAccent,
+                        ZIndex = 7,
+                    })
+                    self.library:_bindTheme(badge, "TextColor3", "ModernAccent")
+                end
+                badge.Visible = true
+            elseif badge then
+                badge.Visible = false
+            end
+        end
+        if self.library and self.library._repackNav then
+            self.library:_repackNav()
+        end
+        return self
+    end
+
+    function page:TogglePin()
+        return self:SetPinned(not self._pinned)
     end
     page.addSubPage = page.addSubTab
 
@@ -1916,6 +2006,37 @@ function UI:addPage(titleOrOptions, icon)
         self:_schedulePrewarm()
     end
     return page
+end
+
+function UI:_repackNav()
+    local order = 0
+    -- Pass 1: pinned top-level tabs
+    for _, p in ipairs(self.pages) do
+        if not p._parentPage and p._pinned then
+            order += 1
+            if p.button then p.button.LayoutOrder = order end
+            if p._subTabs then
+                for _, sp in ipairs(p._subTabs) do
+                    order += 1
+                    if sp.button then sp.button.LayoutOrder = order end
+                end
+            end
+        end
+    end
+    -- Pass 2: normal top-level tabs
+    for _, p in ipairs(self.pages) do
+        if not p._parentPage and not p._pinned then
+            order += 1
+            if p.button then p.button.LayoutOrder = order end
+            if p._subTabs then
+                for _, sp in ipairs(p._subTabs) do
+                    order += 1
+                    if sp.button then sp.button.LayoutOrder = order end
+                end
+            end
+        end
+    end
+    return self
 end
 
 function UI:SelectPage(pageOrTitle)
@@ -4994,6 +5115,870 @@ function Section:addXYPad(titleOrOptions, defaultX, defaultY, callback)
 end
 Section.AddXYPad = Section.addXYPad
 
+-- =========================================================================
+-- [OPT:UX] Extended Venyx Components (RadioGroup, NumberInput, Stat, Badge,
+--          PlayerPicker, HoldButton) — Classic Venyx dark style
+-- =========================================================================
+
+-- 1) Radio Group: single choice with circular indicator dot + optional description.
+function Section:addRadioGroup(titleOrOptions, items, defaultValue, callback)
+    local title, options = normalizeTitle(titleOrOptions, "Radio Group")
+    if type(titleOrOptions) ~= "table" then
+        options.items = items
+        options.default = defaultValue
+        options.callback = callback
+    end
+    local ui = self.page.library
+    local rawItems = options.items or options.options or {}
+    local normalized = {}
+    for i, entry in ipairs(rawItems) do
+        if type(entry) == "table" then
+            normalized[i] = {
+                title = tostring(entry.title or entry.name or entry.value or ("Option " .. i)),
+                desc = entry.desc or entry.description,
+                value = entry.value ~= nil and entry.value or tostring(entry.title or entry.name or ("Option " .. i)),
+            }
+        else
+            normalized[i] = { title = tostring(entry), desc = nil, value = entry }
+        end
+    end
+    local selected = options.default
+    if selected == nil and #normalized > 0 then
+        selected = normalized[1].value
+    end
+
+    local root = create("ImageLabel", self.container, {
+        Name = "RadioGroup_" .. title,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, 26),
+        Image = VENYX_MODULE_IMAGE,
+        ImageColor3 = ui.Theme.DarkContrast,
+        ScaleType = Enum.ScaleType.Slice,
+        SliceCenter = VENYX_MODULE_SLICE,
+        ZIndex = 2,
+    })
+    ui:_bindTheme(root, "ImageColor3", "DarkContrast")
+
+    local header = makeText(root, title, 12, ui.Theme.TextColor, Enum.Font.GothamSemibold, Enum.TextXAlignment.Left)
+    header.Name = "Title"
+    header.Position = UDim2.new(0, 10, 0, 4)
+    header.Size = UDim2.new(1, -20, 0, 18)
+    header.ZIndex = 3
+    ui:_bindTheme(header, "TextColor3", "TextColor")
+
+    local listFrame = create("Frame", root, {
+        Name = "Options",
+        BackgroundTransparency = 1,
+        Position = UDim2.new(0, 8, 0, 24),
+        Size = UDim2.new(1, -16, 0, 0),
+        ZIndex = 3,
+    })
+    local listLayout = create("UIListLayout", listFrame, {
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        Padding = UDim.new(0, 3),
+    })
+
+    local handle = self:_makeHandle(title, root, "String", options)
+    handle._callback = options.callback
+    handle._titleLabel = header
+    handle._defaultValue = selected
+
+    local rows = {}
+    local function paintSelection()
+        for _, r in ipairs(rows) do
+            local active = (r.value == selected)
+            tween(r.dot, 0.16, {
+                Size = active and UDim2.new(0, 8, 0, 8) or UDim2.new(0, 0, 0, 0),
+                BackgroundTransparency = active and 0 or 1,
+            }, nil, nil, ui)
+            tween(r.ringStroke, 0.16, {
+                Color = active and ui.Theme.ModernAccent or Color3.fromRGB(95, 95, 105),
+            }, nil, nil, ui)
+            r.label.TextTransparency = active and 0 or 0.25
+        end
+    end
+
+    local function rebuild(nextList)
+        for _, r in ipairs(rows) do
+            if r.btn then r.btn:Destroy() end
+        end
+        table.clear(rows)
+        local totalH = 0
+        for i, item in ipairs(nextList) do
+            local rowH = item.desc and 36 or 24
+            local btn = create("TextButton", listFrame, {
+                Name = "Opt_" .. i,
+                BackgroundColor3 = ui.Theme.LightContrast,
+                BackgroundTransparency = 0.65,
+                BorderSizePixel = 0,
+                AutoButtonColor = false,
+                LayoutOrder = i,
+                Size = UDim2.new(1, 0, 0, rowH),
+                Text = "",
+                ZIndex = 3,
+            })
+            create("UICorner", btn, { CornerRadius = UDim.new(0, 4) })
+            ui:_bindTheme(btn, "BackgroundColor3", "LightContrast")
+
+            local ring = create("Frame", btn, {
+                Name = "Ring",
+                AnchorPoint = Vector2.new(0, 0.5),
+                Position = UDim2.new(0, 8, 0.5, 0),
+                Size = UDim2.new(0, 14, 0, 14),
+                BackgroundTransparency = 1,
+                ZIndex = 4,
+            })
+            create("UICorner", ring, { CornerRadius = UDim.new(1, 0) })
+            local ringStroke = create("UIStroke", ring, {
+                Color = Color3.fromRGB(95, 95, 105),
+                Thickness = 1.4,
+            })
+            local dot = create("Frame", ring, {
+                Name = "Dot",
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.new(0.5, 0, 0.5, 0),
+                Size = UDim2.new(0, 0, 0, 0),
+                BackgroundColor3 = ui.Theme.ModernAccent,
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                ZIndex = 5,
+            })
+            create("UICorner", dot, { CornerRadius = UDim.new(1, 0) })
+            ui:_bindTheme(dot, "BackgroundColor3", "ModernAccent")
+
+            local lbl = makeText(btn, item.title, 11, ui.Theme.TextColor, Enum.Font.GothamMedium, Enum.TextXAlignment.Left)
+            lbl.Position = UDim2.new(0, 28, 0, item.desc and 3 or 0)
+            lbl.Size = UDim2.new(1, -34, 0, item.desc and 15 or rowH)
+            lbl.ZIndex = 4
+            ui:_bindTheme(lbl, "TextColor3", "TextColor")
+
+            if item.desc then
+                local descLbl = makeText(btn, tostring(item.desc), 10, ui.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
+                descLbl.TextTransparency = 0.4
+                descLbl.Position = UDim2.new(0, 28, 0, 18)
+                descLbl.Size = UDim2.new(1, -34, 0, 14)
+                descLbl.ZIndex = 4
+                ui:_bindTheme(descLbl, "TextColor3", "TextColor")
+            end
+
+            rows[#rows + 1] = { btn = btn, dot = dot, ringStroke = ringStroke, label = lbl, value = item.value }
+            handle:_track(btn.MouseButton1Click:Connect(function()
+                handle:Set(item.value, false)
+            end))
+            totalH += rowH + (i > 1 and 3 or 0)
+        end
+        listFrame.Size = UDim2.new(1, -16, 0, totalH)
+        root.Size = UDim2.new(1, 0, 0, totalH + 32)
+        paintSelection()
+        if self.Resize then self:Resize() end
+    end
+
+    function handle:Get() return selected end
+    function handle:Set(val, silent)
+        selected = val
+        paintSelection()
+        if not silent then
+            safeCall(self._callback, selected)
+            if ui._scheduleAutoSave then ui:_scheduleAutoSave() end
+        end
+        return selected
+    end
+    function handle:Refresh(newItems)
+        local nextNorm = {}
+        for i, entry in ipairs(newItems or {}) do
+            if type(entry) == "table" then
+                nextNorm[i] = {
+                    title = tostring(entry.title or entry.name or entry.value or ("Option " .. i)),
+                    desc = entry.desc or entry.description,
+                    value = entry.value ~= nil and entry.value or tostring(entry.title or entry.name or ("Option " .. i)),
+                }
+            else
+                nextNorm[i] = { title = tostring(entry), desc = nil, value = entry }
+            end
+        end
+        normalized = nextNorm
+        rebuild(normalized)
+        return self
+    end
+
+    rebuild(normalized)
+    if options.info then handle:AddInfo(options.info) end
+    return handle
+end
+Section.AddRadioGroup = Section.addRadioGroup
+
+-- 2) Number Input: numeric-only textbox clamped to [min, max] with optional clickable unit switcher.
+function Section:addNumberInput(titleOrOptions, defaultValue, minValue, maxValue, callback)
+    local title, options = normalizeTitle(titleOrOptions, "Number Input")
+    if type(titleOrOptions) ~= "table" then
+        options.default = defaultValue
+        options.min = minValue
+        options.max = maxValue
+        options.callback = callback
+    end
+    local ui = self.page.library
+    local minV = tonumber(options.min) or 0
+    local maxV = tonumber(options.max) or 100
+    if maxV < minV then minV, maxV = maxV, minV end
+    local step = tonumber(options.step)
+    local precision = tonumber(options.precision)
+    local units = type(options.units) == "table" and options.units or (options.unit and { tostring(options.unit) } or nil)
+    local unitIdx = 1
+    local function clampVal(v)
+        local n = tonumber(v)
+        if not n then return nil end
+        n = math.clamp(n, minV, maxV)
+        if step and step > 0 then
+            n = minV + math.floor(((n - minV) / step) + 0.5) * step
+            n = math.clamp(n, minV, maxV)
+        end
+        if precision ~= nil then
+            local mult = 10 ^ math.max(0, precision)
+            n = math.floor(n * mult + 0.5) / mult
+        end
+        return n
+    end
+    local value = clampVal(options.default) or minV
+
+    local row = ui:_makePanel(self.container, "NumberInput", 30)
+    local label = makeText(row, title, 12, ui.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
+    label.Name = "Title"
+    label.Position = UDim2.new(0, 10, 0, 0)
+    label.Size = UDim2.new(0.5, -10, 1, 0)
+    label.TextTruncate = Enum.TextTruncate.AtEnd
+    label.ZIndex = 3
+    ui:_bindTheme(label, "TextColor3", "TextColor")
+
+    local hasUnits = units and #units > 0
+    local unitW = hasUnits and 34 or 0
+    local unitBtn
+    if hasUnits then
+        unitBtn = create("TextButton", row, {
+            Name = "UnitBtn",
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -10, 0.5, 0),
+            Size = UDim2.new(0, unitW, 0, 18),
+            BackgroundColor3 = ui.Theme.LightContrast,
+            BorderSizePixel = 0,
+            AutoButtonColor = false,
+            Font = Enum.Font.GothamSemibold,
+            Text = tostring(units[unitIdx]),
+            TextSize = 10,
+            TextColor3 = ui.Theme.ModernAccent,
+            ZIndex = 5,
+        })
+        create("UICorner", unitBtn, { CornerRadius = UDim.new(0, 4) })
+        ui:_bindTheme(unitBtn, "BackgroundColor3", "LightContrast")
+        ui:_bindTheme(unitBtn, "TextColor3", "ModernAccent")
+    end
+
+    local boxRightOffset = hasUnits and (-14 - unitW) or -10
+    local surface = create("ImageLabel", row, {
+        Name = "InputSurface",
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, boxRightOffset, 0.5, 0),
+        Size = UDim2.new(0, 74, 0, 18),
+        BackgroundTransparency = 1,
+        Image = CLASSIC_ASSETS.Module,
+        ImageColor3 = ui.Theme.LightContrast,
+        ScaleType = Enum.ScaleType.Slice,
+        SliceCenter = CLASSIC_SLICE,
+        ZIndex = 3,
+    })
+    ui:_bindTheme(surface, "ImageColor3", "LightContrast")
+
+    local box = create("TextBox", surface, {
+        Name = "Box",
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Position = UDim2.new(0, 4, 0, 0),
+        Size = UDim2.new(1, -8, 1, 0),
+        ClearTextOnFocus = false,
+        Font = Enum.Font.GothamSemibold,
+        Text = tostring(value),
+        PlaceholderText = tostring(minV) .. "–" .. tostring(maxV),
+        PlaceholderColor3 = Color3.fromRGB(130, 130, 140),
+        TextColor3 = ui.Theme.TextColor,
+        TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        ZIndex = 4,
+    })
+    ui:_bindTheme(box, "TextColor3", "TextColor")
+
+    local handle = self:_makeHandle(title, row, "Number", options)
+    handle._callback = options.callback
+    handle._titleLabel = label
+    handle._defaultValue = value
+
+    function handle:Get() return value end
+    function handle:GetUnit() return hasUnits and tostring(units[unitIdx]) or nil end
+    function handle:SetUnit(u)
+        if not hasUnits then return self end
+        for i, name in ipairs(units) do
+            if tostring(name) == tostring(u) then
+                unitIdx = i
+                if unitBtn then unitBtn.Text = tostring(units[unitIdx]) end
+                break
+            end
+        end
+        return self
+    end
+    function handle:Set(nextVal, silent)
+        local c = clampVal(nextVal)
+        if c == nil then
+            box.Text = tostring(value)
+            return value
+        end
+        value = c
+        box.Text = tostring(value)
+        if not silent then
+            safeCall(self._callback, value, self:GetUnit())
+            if ui._scheduleAutoSave then ui:_scheduleAutoSave() end
+        end
+        return value
+    end
+
+    handle:_track(box.FocusLost:Connect(function()
+        handle:Set(box.Text, false)
+    end))
+    if unitBtn and #units > 1 then
+        handle:_track(unitBtn.MouseButton1Click:Connect(function()
+            unitIdx = (unitIdx % #units) + 1
+            unitBtn.Text = tostring(units[unitIdx])
+            safeCall(handle._callback, value, handle:GetUnit())
+        end))
+    end
+    if options.info then handle:AddInfo(options.info) end
+    return handle
+end
+Section.AddNumberInput = Section.addNumberInput
+
+-- 3) Stat Row: lightweight Label-like row with title on left and bold value on right.
+function Section:addStat(titleOrOptions, initialValue, valueColor)
+    local title, options = normalizeTitle(titleOrOptions, "Stat")
+    if type(titleOrOptions) ~= "table" then
+        options.value = initialValue
+        options.color = valueColor
+    end
+    local ui = self.page.library
+    local curVal = tostring(options.value ~= nil and options.value or "0")
+
+    local row = ui:_makePanel(self.container, "Stat", 26)
+    local label = makeText(row, title, 12, ui.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
+    label.Name = "Title"
+    label.TextTransparency = 0.2
+    label.Position = UDim2.new(0, 10, 0, 0)
+    label.Size = UDim2.new(0.55, -10, 1, 0)
+    label.TextTruncate = Enum.TextTruncate.AtEnd
+    label.ZIndex = 3
+    ui:_bindTheme(label, "TextColor3", "TextColor")
+
+    local valLabel = makeText(row, curVal, 12, options.color or ui.Theme.TextColor, Enum.Font.GothamSemibold, Enum.TextXAlignment.Right)
+    valLabel.Name = "StatValue"
+    valLabel.AnchorPoint = Vector2.new(1, 0.5)
+    valLabel.Position = UDim2.new(1, -10, 0.5, 0)
+    valLabel.Size = UDim2.new(0.45, -10, 1, 0)
+    valLabel.TextTruncate = Enum.TextTruncate.AtEnd
+    valLabel.ZIndex = 3
+    if not options.color then
+        ui:_bindTheme(valLabel, "TextColor3", "TextColor")
+    end
+
+    local handle = self:_makeHandle(title, row, "Stat", options)
+    handle._titleLabel = label
+    function handle:Get() return curVal end
+    function handle:Set(nextVal, nextColor)
+        curVal = tostring(nextVal ~= nil and nextVal or "")
+        valLabel.Text = curVal
+        if typeof(nextColor) == "Color3" then
+            valLabel.TextColor3 = nextColor
+        end
+        return self
+    end
+    if options.info then handle:AddInfo(options.info) end
+    return handle
+end
+Section.AddStat = Section.addStat
+
+-- 4) Badge / Status Indicator: title + colored status dot & pill badge (optional click action).
+local BADGE_PRESETS = {
+    ok = Color3.fromRGB(68, 214, 118),
+    online = Color3.fromRGB(68, 214, 118),
+    running = Color3.fromRGB(68, 214, 118),
+    warn = Color3.fromRGB(245, 176, 65),
+    paused = Color3.fromRGB(245, 176, 65),
+    error = Color3.fromRGB(235, 87, 87),
+    offline = Color3.fromRGB(235, 87, 87),
+    idle = Color3.fromRGB(145, 152, 165),
+    info = Color3.fromRGB(88, 166, 255),
+}
+
+function Section:addBadge(titleOrOptions, badgeText, statusOrColor, actionCallback)
+    local title, options = normalizeTitle(titleOrOptions, "Status")
+    if type(titleOrOptions) ~= "table" then
+        options.text = badgeText
+        options.status = statusOrColor
+        options.callback = actionCallback
+    end
+    local ui = self.page.library
+    local curText = tostring(options.text or "Idle")
+    local function resolveColor(c)
+        if typeof(c) == "Color3" then return c end
+        if type(c) == "string" then
+            return BADGE_PRESETS[c:lower()] or ui.Theme.ModernAccent
+        end
+        return BADGE_PRESETS.idle
+    end
+    local curColor = resolveColor(options.status or options.color)
+
+    local row = ui:_makePanel(self.container, "Badge", 28)
+    local label = makeText(row, title, 12, ui.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
+    label.Name = "Title"
+    label.Position = UDim2.new(0, 10, 0, 0)
+    label.Size = UDim2.new(0.58, -10, 1, 0)
+    label.TextTruncate = Enum.TextTruncate.AtEnd
+    label.ZIndex = 3
+    ui:_bindTheme(label, "TextColor3", "TextColor")
+
+    local pill = create("TextButton", row, {
+        Name = "BadgePill",
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -10, 0.5, 0),
+        Size = UDim2.new(0, 82, 0, 18),
+        BackgroundColor3 = curColor,
+        BackgroundTransparency = 0.82,
+        BorderSizePixel = 0,
+        AutoButtonColor = false,
+        Text = "",
+        ZIndex = 4,
+    })
+    create("UICorner", pill, { CornerRadius = UDim.new(1, 0) })
+    local pillStroke = create("UIStroke", pill, {
+        Color = curColor,
+        Thickness = 1,
+        Transparency = 0.45,
+    })
+    local dot = create("Frame", pill, {
+        Name = "Dot",
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 7, 0.5, 0),
+        Size = UDim2.new(0, 6, 0, 6),
+        BackgroundColor3 = curColor,
+        BorderSizePixel = 0,
+        ZIndex = 5,
+    })
+    create("UICorner", dot, { CornerRadius = UDim.new(1, 0) })
+    local pillLbl = makeText(pill, curText, 10, Color3.fromRGB(255, 255, 255), Enum.Font.GothamSemibold, Enum.TextXAlignment.Center)
+    pillLbl.Position = UDim2.new(0, 14, 0, 0)
+    pillLbl.Size = UDim2.new(1, -18, 1, 0)
+    pillLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    pillLbl.ZIndex = 5
+
+    local function fitPill()
+        local w = math.clamp(getTextWidth(curText, 10, Enum.Font.GothamSemibold) + 28, 54, 140)
+        pill.Size = UDim2.new(0, w, 0, 18)
+    end
+    fitPill()
+
+    local handle = self:_makeHandle(title, row, "Badge", options)
+    handle._callback = options.callback
+    handle._titleLabel = label
+
+    function handle:Get() return curText end
+    function handle:Set(nextText, nextStatusOrColor)
+        if nextText ~= nil then
+            curText = tostring(nextText)
+            pillLbl.Text = curText
+            fitPill()
+        end
+        if nextStatusOrColor ~= nil then
+            curColor = resolveColor(nextStatusOrColor)
+            tween(pill, 0.16, { BackgroundColor3 = curColor }, nil, nil, ui)
+            tween(pillStroke, 0.16, { Color = curColor }, nil, nil, ui)
+            tween(dot, 0.16, { BackgroundColor3 = curColor }, nil, nil, ui)
+        end
+        return self
+    end
+
+    handle:_track(pill.MouseButton1Click:Connect(function()
+        if type(handle._callback) == "function" then
+            safeCall(handle._callback, curText)
+        end
+    end))
+    if options.info then handle:AddInfo(options.info) end
+    return handle
+end
+Section.AddBadge = Section.addBadge
+
+-- 5) Player Picker: live Players selector with circular avatar headshot + DisplayName/Username + search.
+function Section:addPlayerPicker(titleOrOptions, defaultPlayer, callback)
+    local title, options = normalizeTitle(titleOrOptions, "Player Picker")
+    if type(titleOrOptions) ~= "table" then
+        options.default = defaultPlayer
+        options.callback = callback
+    end
+    local ui = self.page.library
+    local excludeLocal = options.excludeLocal == true
+    local localPlayer = Players.LocalPlayer
+    local selectedName = type(options.default) == "string" and options.default
+        or (typeof(options.default) == "Instance" and options.default:IsA("Player") and options.default.Name or nil)
+    local opened = false
+
+    local root = create("Frame", self.container, {
+        Name = "PlayerPicker_" .. title,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+        Size = UDim2.new(1, 0, 0, 32),
+        ZIndex = 2,
+    })
+    local topBtn = create("ImageButton", root, {
+        Name = "Header",
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        AutoButtonColor = false,
+        Size = UDim2.new(1, 0, 0, 32),
+        Image = VENYX_MODULE_IMAGE,
+        ImageColor3 = ui.Theme.DarkContrast,
+        ScaleType = Enum.ScaleType.Slice,
+        SliceCenter = VENYX_MODULE_SLICE,
+        ZIndex = 3,
+    })
+    ui:_bindTheme(topBtn, "ImageColor3", "DarkContrast")
+
+    local selAvatar = create("ImageLabel", topBtn, {
+        Name = "SelectedAvatar",
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 8, 0.5, 0),
+        Size = UDim2.new(0, 20, 0, 20),
+        BackgroundColor3 = ui.Theme.LightContrast,
+        BorderSizePixel = 0,
+        Image = "",
+        ZIndex = 4,
+    })
+    create("UICorner", selAvatar, { CornerRadius = UDim.new(1, 0) })
+    ui:_bindTheme(selAvatar, "BackgroundColor3", "LightContrast")
+
+    local titleLbl = makeText(topBtn, title, 12, ui.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
+    titleLbl.Name = "Title"
+    titleLbl.Position = UDim2.new(0, 34, 0, 0)
+    titleLbl.Size = UDim2.new(0.45, -34, 1, 0)
+    titleLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    titleLbl.ZIndex = 4
+    ui:_bindTheme(titleLbl, "TextColor3", "TextColor")
+
+    local selLbl = makeText(topBtn, selectedName or "Select player...", 11, ui.Theme.TextColor, Enum.Font.GothamMedium, Enum.TextXAlignment.Right)
+    selLbl.TextTransparency = 0.25
+    selLbl.AnchorPoint = Vector2.new(1, 0.5)
+    selLbl.Position = UDim2.new(1, -24, 0.5, 0)
+    selLbl.Size = UDim2.new(0.48, 0, 1, 0)
+    selLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    selLbl.ZIndex = 4
+    ui:_bindTheme(selLbl, "TextColor3", "TextColor")
+
+    local arrow = makeText(topBtn, "▾", 11, ui.Theme.TextColor, Enum.Font.GothamBold, Enum.TextXAlignment.Center)
+    arrow.AnchorPoint = Vector2.new(1, 0.5)
+    arrow.Position = UDim2.new(1, -6, 0.5, 0)
+    arrow.Size = UDim2.new(0, 16, 0, 16)
+    arrow.ZIndex = 4
+    ui:_bindTheme(arrow, "TextColor3", "TextColor")
+
+    local drawer = create("ImageLabel", root, {
+        Name = "Drawer",
+        BackgroundTransparency = 1,
+        Position = UDim2.new(0, 0, 0, 35),
+        Size = UDim2.new(1, 0, 0, 148),
+        Image = VENYX_MODULE_IMAGE,
+        ImageColor3 = ui.Theme.DarkContrast,
+        ScaleType = Enum.ScaleType.Slice,
+        SliceCenter = VENYX_MODULE_SLICE,
+        ZIndex = 3,
+    })
+    ui:_bindTheme(drawer, "ImageColor3", "DarkContrast")
+
+    local searchBox = create("TextBox", drawer, {
+        Name = "Search",
+        Position = UDim2.new(0, 8, 0, 6),
+        Size = UDim2.new(1, -16, 0, 22),
+        BackgroundColor3 = ui.Theme.LightContrast,
+        BorderSizePixel = 0,
+        ClearTextOnFocus = false,
+        Font = Enum.Font.Gotham,
+        PlaceholderText = "Search player...",
+        PlaceholderColor3 = Color3.fromRGB(130, 130, 140),
+        Text = "",
+        TextColor3 = ui.Theme.TextColor,
+        TextSize = 11,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 4,
+    })
+    create("UICorner", searchBox, { CornerRadius = UDim.new(0, 4) })
+    create("UIPadding", searchBox, { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) })
+    ui:_bindTheme(searchBox, "BackgroundColor3", "LightContrast")
+    ui:_bindTheme(searchBox, "TextColor3", "TextColor")
+
+    local scroll = create("ScrollingFrame", drawer, {
+        Name = "PlayerList",
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Position = UDim2.new(0, 6, 0, 32),
+        Size = UDim2.new(1, -12, 1, -38),
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        ScrollBarThickness = 2,
+        ScrollBarImageColor3 = ui.Theme.LightContrast,
+        ZIndex = 4,
+    })
+    local scrollLayout = create("UIListLayout", scroll, {
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        Padding = UDim.new(0, 3),
+    })
+
+    local handle = self:_makeHandle(title, root, "String", options)
+    handle._callback = options.callback
+    handle._titleLabel = titleLbl
+    handle._defaultValue = selectedName or ""
+
+    local function syncHeader()
+        local plr = selectedName and Players:FindFirstChild(selectedName) or nil
+        if plr then
+            selLbl.Text = plr.DisplayName ~= plr.Name and (plr.DisplayName .. " (@" .. plr.Name .. ")") or plr.Name
+            selAvatar.Image = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(plr.UserId) .. "&w=48&h=48"
+        elseif selectedName and selectedName ~= "" then
+            selLbl.Text = selectedName
+            selAvatar.Image = ""
+        else
+            selLbl.Text = "Select player..."
+            selAvatar.Image = ""
+        end
+    end
+
+    local function refreshList()
+        for _, ch in ipairs(scroll:GetChildren()) do
+            if ch:IsA("TextButton") then ch:Destroy() end
+        end
+        local q = searchBox.Text:lower()
+        local yCount = 0
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if excludeLocal and plr == localPlayer then continue end
+            local match = q == "" or plr.Name:lower():find(q, 1, true) or plr.DisplayName:lower():find(q, 1, true)
+            if not match then continue end
+            yCount += 1
+            local itemBtn = create("TextButton", scroll, {
+                Name = "Plr_" .. plr.Name,
+                LayoutOrder = yCount,
+                Size = UDim2.new(1, -4, 0, 30),
+                BackgroundColor3 = ui.Theme.LightContrast,
+                BackgroundTransparency = (selectedName == plr.Name) and 0.25 or 0.72,
+                BorderSizePixel = 0,
+                AutoButtonColor = false,
+                Text = "",
+                ZIndex = 4,
+            })
+            create("UICorner", itemBtn, { CornerRadius = UDim.new(0, 4) })
+            ui:_bindTheme(itemBtn, "BackgroundColor3", "LightContrast")
+
+            local av = create("ImageLabel", itemBtn, {
+                AnchorPoint = Vector2.new(0, 0.5),
+                Position = UDim2.new(0, 6, 0.5, 0),
+                Size = UDim2.new(0, 20, 0, 20),
+                BackgroundColor3 = ui.Theme.DarkContrast,
+                BorderSizePixel = 0,
+                Image = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(plr.UserId) .. "&w=48&h=48",
+                ZIndex = 5,
+            })
+            create("UICorner", av, { CornerRadius = UDim.new(1, 0) })
+
+            local nameLbl = makeText(itemBtn, plr.DisplayName, 11, ui.Theme.TextColor, Enum.Font.GothamMedium, Enum.TextXAlignment.Left)
+            nameLbl.Position = UDim2.new(0, 32, 0, 2)
+            nameLbl.Size = UDim2.new(1, -38, 0, 13)
+            nameLbl.ZIndex = 5
+            ui:_bindTheme(nameLbl, "TextColor3", "TextColor")
+
+            local subLbl = makeText(itemBtn, "@" .. plr.Name .. " • " .. tostring(plr.UserId), 9, ui.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
+            subLbl.TextTransparency = 0.45
+            subLbl.Position = UDim2.new(0, 32, 0, 15)
+            subLbl.Size = UDim2.new(1, -38, 0, 12)
+            subLbl.ZIndex = 5
+            ui:_bindTheme(subLbl, "TextColor3", "TextColor")
+
+            handle:_track(itemBtn.MouseButton1Click:Connect(function()
+                handle:Set(plr.Name, false)
+                opened = false
+                tween(root, 0.18, { Size = UDim2.new(1, 0, 0, 32) }, nil, nil, ui)
+                tween(arrow, 0.16, { Rotation = 0 }, nil, nil, ui)
+                task.delay(0.19, function() if self.Resize then self:Resize() end end)
+            end))
+        end
+        scroll.CanvasSize = UDim2.new(0, 0, 0, yCount * 33)
+    end
+
+    function handle:Get() return selectedName end
+    function handle:GetPlayer() return selectedName and Players:FindFirstChild(selectedName) or nil end
+    function handle:Set(val, silent)
+        if typeof(val) == "Instance" and val:IsA("Player") then
+            selectedName = val.Name
+        else
+            selectedName = tostring(val or "")
+        end
+        syncHeader()
+        refreshList()
+        if not silent then
+            safeCall(self._callback, self:GetPlayer() or selectedName, selectedName)
+            if ui._scheduleAutoSave then ui:_scheduleAutoSave() end
+        end
+        return selectedName
+    end
+    function handle:Refresh()
+        syncHeader()
+        refreshList()
+        return self
+    end
+
+    handle:_track(topBtn.MouseButton1Click:Connect(function()
+        opened = not opened
+        if opened then refreshList() end
+        tween(root, 0.2, { Size = UDim2.new(1, 0, 0, opened and 184 or 32) }, nil, nil, ui)
+        tween(arrow, 0.18, { Rotation = opened and 180 or 0 }, nil, nil, ui)
+        task.delay(0.21, function() if self.Resize then self:Resize() end end)
+    end))
+    handle:_track(searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+        if opened then refreshList() end
+    end))
+    handle:_track(Players.PlayerAdded:Connect(function() if opened then refreshList() end end))
+    handle:_track(Players.PlayerRemoving:Connect(function(plr)
+        if selectedName == plr.Name then syncHeader() end
+        if opened then refreshList() end
+    end))
+
+    syncHeader()
+    if options.info then handle:AddInfo(options.info) end
+    return handle
+end
+Section.AddPlayerPicker = Section.addPlayerPicker
+
+-- 6) Hold-to-Confirm Button: hold mouse/touch for duration seconds to fill progress bar & fire callback.
+function Section:addHoldButton(titleOrOptions, durationOrCallback, callback)
+    local title, options = normalizeTitle(titleOrOptions, "Hold to Confirm")
+    if type(titleOrOptions) ~= "table" then
+        if type(durationOrCallback) == "function" then
+            options.duration = 0.8
+            options.callback = durationOrCallback
+        else
+            options.duration = tonumber(durationOrCallback) or 0.8
+            options.callback = callback
+        end
+    end
+    local ui = self.page.library
+    local duration = math.max(0.2, tonumber(options.duration) or 0.8)
+    local confirmText = tostring(options.confirmText or ("Hold " .. string.format("%.1fs", duration) .. "..."))
+    local accentColor = options.color or Color3.fromRGB(235, 87, 87)
+
+    local btn = create("ImageButton", self.container, {
+        Name = "HoldButton_" .. title,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        AutoButtonColor = false,
+        ClipsDescendants = true,
+        Size = UDim2.new(1, 0, 0, 30),
+        Image = VENYX_MODULE_IMAGE,
+        ImageColor3 = ui.Theme.DarkContrast,
+        ScaleType = Enum.ScaleType.Slice,
+        SliceCenter = VENYX_MODULE_SLICE,
+        ZIndex = 2,
+    })
+    ui:_bindTheme(btn, "ImageColor3", "DarkContrast")
+
+    local fill = create("Frame", btn, {
+        Name = "HoldFill",
+        BackgroundColor3 = accentColor,
+        BackgroundTransparency = 0.72,
+        BorderSizePixel = 0,
+        Size = UDim2.new(0, 0, 1, 0),
+        ZIndex = 3,
+    })
+    create("UICorner", fill, { CornerRadius = UDim.new(0, 5) })
+
+    local label = makeText(btn, title, 12, ui.Theme.TextColor, Enum.Font.GothamMedium, Enum.TextXAlignment.Center)
+    label.Name = "Title"
+    label.Size = UDim2.new(1, -16, 1, 0)
+    label.Position = UDim2.new(0, 8, 0, 0)
+    label.ZIndex = 4
+    ui:_bindTheme(label, "TextColor3", "TextColor")
+
+    local handle = self:_makeHandle(title, btn, "HoldButton", options)
+    handle._callback = options.callback
+    handle._titleLabel = label
+
+    local holding = false
+    local holdToken = 0
+    local activeTouch = nil
+    local endConn = nil
+
+    local function cancelHold()
+        if not holding then return end
+        holding = false
+        holdToken += 1
+        activeTouch = nil
+        if endConn then endConn:Disconnect(); endConn = nil end
+        tween(fill, 0.18, { Size = UDim2.new(0, 0, 1, 0) }, nil, nil, ui)
+        label.Text = handle.Options.title or title
+    end
+
+    local function beginHold(inputObject)
+        if holding or handle._destroyed then return end
+        holding = true
+        holdToken += 1
+        local tok = holdToken
+        if inputObject.UserInputType == Enum.UserInputType.Touch then
+            activeTouch = inputObject
+        end
+        label.Text = confirmText
+        fill.BackgroundColor3 = accentColor
+        fill.Size = UDim2.new(0, 0, 1, 0)
+        tween(fill, duration, { Size = UDim2.new(1, 0, 1, 0) }, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, ui)
+
+        endConn = UserInputService.InputEnded:Connect(function(ended)
+            local isEnd = (ended.UserInputType == Enum.UserInputType.MouseButton1)
+                or (ended.UserInputType == Enum.UserInputType.Touch and ended == activeTouch)
+            if isEnd then cancelHold() end
+        end)
+
+        task.delay(duration, function()
+            if tok ~= holdToken or not holding or handle._destroyed then return end
+            holding = false
+            activeTouch = nil
+            if endConn then endConn:Disconnect(); endConn = nil end
+            fill.BackgroundColor3 = Color3.fromRGB(68, 214, 118)
+            label.Text = tostring(options.doneText or "Confirmed!")
+            if type(handle._callback) == "function" then
+                safeCall(handle._callback)
+            end
+            task.delay(0.45, function()
+                if btn.Parent and not holding then
+                    tween(fill, 0.25, { Size = UDim2.new(0, 0, 1, 0) }, nil, nil, ui)
+                    label.Text = handle.Options.title or title
+                end
+            end)
+        end)
+    end
+
+    handle:_track(btn.InputBegan:Connect(function(inputObject)
+        if inputObject.UserInputType == Enum.UserInputType.MouseButton1 or inputObject.UserInputType == Enum.UserInputType.Touch then
+            beginHold(inputObject)
+        end
+    end))
+    local origDestroy = handle.Destroy
+    function handle:Destroy()
+        cancelHold()
+        origDestroy(self)
+    end
+    if options.info then handle:AddInfo(options.info) end
+    return handle
+end
+Section.AddHoldButton = Section.addHoldButton
+
+
 -- [OPT:SCALE][OPT:CPU] Coalesced & Sleep-Aware Resize.
 -- Adding 500 controls in a loop triggers ONE layout pass per frame instead of 500.
 -- Hidden pages & collapsed UI defer their Resize until opened.
@@ -5532,7 +6517,17 @@ function UI:OnStateChanged(flag, callback)
 end
 
 function UI:ExportConfig()
-    local output = { Library = "VenyxModded", Version = self.Version or Venyx.Version, Controls = {}, Sections = {} }
+    local output = { Library = "VenyxModded", Version = self.Version or Venyx.Version, Controls = {}, Sections = {}, PinnedTabs = {}, PinnedControls = {} }
+    for _, p in ipairs(self.pages) do
+        if not p._parentPage and p._pinned then
+            output.PinnedTabs[#output.PinnedTabs + 1] = tostring(p.title)
+        end
+    end
+    for key, handle in pairs(self._controls) do
+        if handle and not handle._destroyed and handle._pinned then
+            output.PinnedControls[#output.PinnedControls + 1] = tostring(key)
+        end
+    end
     for _, page in ipairs(self.pages) do
         for _, sec in ipairs(page.sections) do
             if sec._collapsible then
@@ -5583,6 +6578,24 @@ function UI:ImportConfig(config)
                 if sec._collapsible and config.Sections[sk] ~= nil then
                     sec:SetCollapsed(config.Sections[sk] == true)
                 end
+            end
+        end
+    end
+    if type(config.PinnedTabs) == "table" then
+        local pinSet = {}
+        for _, name in ipairs(config.PinnedTabs) do pinSet[tostring(name)] = true end
+        for _, p in ipairs(self.pages) do
+            if not p._parentPage and p.SetPinned then
+                p:SetPinned(pinSet[tostring(p.title)] == true)
+            end
+        end
+    end
+    if type(config.PinnedControls) == "table" then
+        local ctrlSet = {}
+        for _, key in ipairs(config.PinnedControls) do ctrlSet[tostring(key)] = true end
+        for key, handle in pairs(self._controls) do
+            if handle and not handle._destroyed and handle.SetPinned then
+                handle:SetPinned(ctrlSet[tostring(key)] == true)
             end
         end
     end
@@ -7476,6 +8489,277 @@ end
 
 -- Backwards-friendly aliases and public API metadata.
 UI.AddPage = UI.addPage
+
+-- [OPT:UX] Luna-style Home / Welcome Dashboard Tab rendered in Classic Venyx dark style.
+function UI:addHomeTab(options)
+    options = type(options) == "table" and options or {}
+    local title = tostring(options.title or "Home")
+    local page = self:addPage({ title = title, icon = options.icon or "rbxassetid://5012544693" })
+    page._isHomeTab = true
+
+    local localPlayer = Players.LocalPlayer
+    local displayName = localPlayer and localPlayer.DisplayName or "Player"
+    local userName = localPlayer and localPlayer.Name or "Unknown"
+    local userId = localPlayer and localPlayer.UserId or 1
+
+    local container = create("Frame", page.container, {
+        Name = "HomeDashboard",
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, -10, 0, 340),
+        LayoutOrder = 1,
+        ZIndex = 2,
+    })
+
+    -- Top greeting banner
+    local greet = create("ImageLabel", container, {
+        Name = "GreetingCard",
+        BackgroundTransparency = 1,
+        Size = UDim2.new(1, 0, 0, 68),
+        Image = VENYX_MODULE_IMAGE,
+        ImageColor3 = self.Theme.DarkContrast,
+        ScaleType = Enum.ScaleType.Slice,
+        SliceCenter = VENYX_MODULE_SLICE,
+        ZIndex = 2,
+    })
+    self:_bindTheme(greet, "ImageColor3", "DarkContrast")
+
+    local avatar = create("ImageLabel", greet, {
+        Name = "Avatar",
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, 12, 0.5, 0),
+        Size = UDim2.new(0, 44, 0, 44),
+        BackgroundColor3 = self.Theme.LightContrast,
+        BorderSizePixel = 0,
+        Image = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(userId) .. "&w=100&h=100",
+        ZIndex = 3,
+    })
+    create("UICorner", avatar, { CornerRadius = UDim.new(0, 8) })
+    self:_bindTheme(avatar, "BackgroundColor3", "LightContrast")
+
+    local greetTitle = makeText(greet, "Hello, " .. displayName, 16, self.Theme.TextColor, Enum.Font.GothamBold, Enum.TextXAlignment.Left)
+    greetTitle.Position = UDim2.new(0, 68, 0, 14)
+    greetTitle.Size = UDim2.new(1, -80, 0, 22)
+    greetTitle.ZIndex = 3
+    self:_bindTheme(greetTitle, "TextColor3", "TextColor")
+
+    local greetSub = makeText(greet, userName .. "  •  " .. tostring(options.subtitle or self._title or "Venyx Hub"), 11, self.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
+    greetSub.TextTransparency = 0.25
+    greetSub.Position = UDim2.new(0, 68, 0, 36)
+    greetSub.Size = UDim2.new(1, -80, 0, 16)
+    greetSub.ZIndex = 3
+    self:_bindTheme(greetSub, "TextColor3", "TextColor")
+
+    -- Helper for dashboard cards
+    local function makeCard(name, pos, size, cardTitle, cardDesc)
+        local card = create("ImageLabel", container, {
+            Name = name,
+            BackgroundTransparency = 1,
+            Position = pos,
+            Size = size,
+            Image = VENYX_MODULE_IMAGE,
+            ImageColor3 = self.Theme.DarkContrast,
+            ScaleType = Enum.ScaleType.Slice,
+            SliceCenter = VENYX_MODULE_SLICE,
+            ZIndex = 2,
+        })
+        self:_bindTheme(card, "ImageColor3", "DarkContrast")
+        local cTitle = makeText(card, cardTitle, 13, self.Theme.TextColor, Enum.Font.GothamBold, Enum.TextXAlignment.Left)
+        cTitle.Position = UDim2.new(0, 12, 0, 10)
+        cTitle.Size = UDim2.new(1, -24, 0, 18)
+        cTitle.ZIndex = 3
+        self:_bindTheme(cTitle, "TextColor3", "TextColor")
+        if cardDesc then
+            local cDesc = makeText(card, cardDesc, 10, self.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
+            cDesc.TextTransparency = 0.35
+            cDesc.TextWrapped = true
+            cDesc.Position = UDim2.new(0, 12, 0, 28)
+            cDesc.Size = UDim2.new(1, -24, 0, 28)
+            cDesc.ZIndex = 3
+            self:_bindTheme(cDesc, "TextColor3", "TextColor")
+        end
+        return card
+    end
+
+    local function makeTile(parent, labelText, valueText, pos, size, onClick)
+        local tile = create(onClick and "TextButton" or "Frame", parent, {
+            BackgroundColor3 = self.Theme.LightContrast,
+            BackgroundTransparency = 0.35,
+            BorderSizePixel = 0,
+            Position = pos,
+            Size = size,
+            ZIndex = 3,
+        })
+        if onClick then
+            tile.AutoButtonColor = false
+            tile.Text = ""
+            self:_connect(tile.MouseButton1Click, onClick)
+        end
+        create("UICorner", tile, { CornerRadius = UDim.new(0, 5) })
+        self:_bindTheme(tile, "BackgroundColor3", "LightContrast")
+        local tLbl = makeText(tile, labelText, 10, self.Theme.TextColor, Enum.Font.GothamSemibold, Enum.TextXAlignment.Left)
+        tLbl.Position = UDim2.new(0, 8, 0, 6)
+        tLbl.Size = UDim2.new(1, -16, 0, 13)
+        tLbl.ZIndex = 4
+        self:_bindTheme(tLbl, "TextColor3", "TextColor")
+        local vLbl = makeText(tile, valueText, 10, self.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
+        vLbl.TextTransparency = 0.25
+        vLbl.Position = UDim2.new(0, 8, 0, 20)
+        vLbl.Size = UDim2.new(1, -16, 0, 13)
+        vLbl.ZIndex = 4
+        self:_bindTheme(vLbl, "TextColor3", "TextColor")
+        return tile, vLbl
+    end
+
+    -- Left Column: Server Info Card
+    local serverCard = makeCard("ServerCard", UDim2.new(0, 0, 0, 78), UDim2.new(0.5, -5, 0, 178),
+        "Server", "Information on the session you're currently in.")
+    local _, playersVal = makeTile(serverCard, "Players", tostring(#Players:GetPlayers()) .. " playing",
+        UDim2.new(0, 10, 0, 58), UDim2.new(0.5, -13, 0, 38))
+    local _, maxVal = makeTile(serverCard, "Max Players", tostring(Players.MaxPlayers or 0) .. " slots",
+        UDim2.new(0.5, 3, 0, 58), UDim2.new(0.5, -13, 0, 38))
+    local _, pingVal = makeTile(serverCard, "Latency", "-- ms",
+        UDim2.new(0, 10, 0, 102), UDim2.new(0.5, -13, 0, 38))
+    local _, uptimeVal = makeTile(serverCard, "Uptime", "0m 0s",
+        UDim2.new(0.5, 3, 0, 102), UDim2.new(0.5, -13, 0, 38))
+    makeTile(serverCard, "JobId", "Tap to copy",
+        UDim2.new(0, 10, 0, 144), UDim2.new(0.5, -13, 0, 26), function()
+            if type(setclipboard) == "function" then
+                pcall(setclipboard, tostring(game.JobId or ""))
+                self:Toast({ title = "Copied JobId", subtitle = tostring(game.JobId or ""), duration = 2 })
+            else
+                self:Toast({ title = "Clipboard Unavailable", subtitle = tostring(game.JobId or ""), duration = 2.5 })
+            end
+        end)
+    makeTile(serverCard, "PlaceId", tostring(game.PlaceId or 0),
+        UDim2.new(0.5, 3, 0, 144), UDim2.new(0.5, -13, 0, 26), function()
+            if type(setclipboard) == "function" then
+                pcall(setclipboard, tostring(game.PlaceId or 0))
+                self:Toast({ title = "Copied PlaceId", subtitle = tostring(game.PlaceId or 0), duration = 2 })
+            else
+                self:Toast({ title = "PlaceId", subtitle = tostring(game.PlaceId or 0), duration = 2.5 })
+            end
+        end)
+
+    -- Left Bottom: Action / Discord Banner
+    local bannerCfg = type(options.banner) == "table" and options.banner or {}
+    local bannerTitle = tostring(bannerCfg.title or options.discordTitle or "Discord")
+    local bannerSub = tostring(bannerCfg.subtitle or (options.discord and "Tap to copy invite link." or "Tap to copy hub info."))
+    local bannerBtn = create("TextButton", container, {
+        Name = "ActionBanner",
+        Position = UDim2.new(0, 0, 0, 266),
+        Size = UDim2.new(0.5, -5, 0, 60),
+        BackgroundColor3 = bannerCfg.color or Color3.fromRGB(88, 101, 242),
+        BackgroundTransparency = 0.2,
+        BorderSizePixel = 0,
+        AutoButtonColor = false,
+        Text = "",
+        ZIndex = 2,
+    })
+    create("UICorner", bannerBtn, { CornerRadius = UDim.new(0, 6) })
+    local bTitle = makeText(bannerBtn, bannerTitle, 15, Color3.fromRGB(255, 255, 255), Enum.Font.GothamBold, Enum.TextXAlignment.Left)
+    bTitle.Position = UDim2.new(0, 14, 0, 10)
+    bTitle.Size = UDim2.new(1, -28, 0, 20)
+    bTitle.ZIndex = 3
+    local bSub = makeText(bannerBtn, bannerSub, 11, Color3.fromRGB(240, 242, 255), Enum.Font.Gotham, Enum.TextXAlignment.Left)
+    bSub.TextTransparency = 0.15
+    bSub.Position = UDim2.new(0, 14, 0, 32)
+    bSub.Size = UDim2.new(1, -28, 0, 16)
+    bSub.ZIndex = 3
+    self:_connect(bannerBtn.MouseButton1Click, function()
+        if type(bannerCfg.callback) == "function" then
+            safeCall(bannerCfg.callback)
+        elseif options.discord then
+            if type(setclipboard) == "function" then
+                pcall(setclipboard, tostring(options.discord))
+                self:Toast({ title = bannerTitle, subtitle = "Copied invite link!", duration = 2 })
+            else
+                self:Toast({ title = bannerTitle, subtitle = tostring(options.discord), duration = 3 })
+            end
+        else
+            self:Toast({ title = self._title or "Venyx Hub", subtitle = "Version " .. tostring(Venyx.Version), duration = 2 })
+        end
+    end)
+
+    -- Right Column Top: Executor / Hub Card
+    local execName = "Unknown Executor"
+    if type(identifyexecutor) == "function" then
+        local ok, n = pcall(identifyexecutor)
+        if ok and n then execName = tostring(n) end
+    end
+    local execCard = makeCard("ExecutorCard", UDim2.new(0.5, 5, 0, 78), UDim2.new(0.5, -5, 0, 86),
+        tostring(options.executorTitle or execName),
+        tostring(options.executorDesc or ("Running Venyx FastBoot " .. tostring(Venyx.Version) .. " with virtualized rendering & Classic Venyx theme.")))
+
+    -- Right Column Bottom: Friends Card
+    local friendsCard = makeCard("FriendsCard", UDim2.new(0.5, 5, 0, 174), UDim2.new(0.5, -5, 0, 152),
+        "Friends", "Overview of friends in this server and online.")
+    local _, fInServer = makeTile(friendsCard, "In Server", "0 friends", UDim2.new(0, 10, 0, 58), UDim2.new(0.5, -13, 0, 38))
+    local _, fOnline = makeTile(friendsCard, "Online", "--", UDim2.new(0.5, 3, 0, 58), UDim2.new(0.5, -13, 0, 38))
+    local _, fOffline = makeTile(friendsCard, "Offline", "--", UDim2.new(0, 10, 0, 102), UDim2.new(0.5, -13, 0, 38))
+    local _, fAll = makeTile(friendsCard, "All", "--", UDim2.new(0.5, 3, 0, 102), UDim2.new(0.5, -13, 0, 38))
+
+    -- Live lightweight updater (stops automatically when UI is destroyed)
+    local startClock = os.clock()
+    task.spawn(function()
+        while not self._destroyed and container.Parent do
+            playersVal.Text = tostring(#Players:GetPlayers()) .. " playing"
+            local elapsed = math.floor(os.clock() - startClock)
+            uptimeVal.Text = string.format("%dm %ds", math.floor(elapsed / 60), elapsed % 60)
+            pcall(function()
+                local statsService = game:GetService("Stats")
+                local item = statsService and statsService.Network and statsService.Network.ServerStatsItem
+                if item and item["Data Ping"] then
+                    pingVal.Text = tostring(math.floor(item["Data Ping"]:GetValue() + 0.5)) .. " ms"
+                end
+            end)
+            if localPlayer then
+                local inSrv = 0
+                for _, plr in ipairs(Players:GetPlayers()) do
+                    if plr ~= localPlayer then
+                        local okF, isF = pcall(function() return localPlayer:IsFriendsWith(plr.UserId) end)
+                        if okF and isF then inSrv += 1 end
+                    end
+                end
+                fInServer.Text = tostring(inSrv) .. " friends"
+            end
+            task.wait(2.5)
+        end
+    end)
+
+    -- Async total/online friend count (best-effort pcall)
+    task.spawn(function()
+        if not localPlayer or not localPlayer.GetFriendsOnline then return end
+        local okOn, listOn = pcall(function() return localPlayer:GetFriendsOnline(50) end)
+        local okAll, pagesAll = pcall(function() return Players:GetFriendsAsync(userId) end)
+        if not self._destroyed and fOnline.Parent then
+            local onCount = (okOn and type(listOn) == "table") and #listOn or nil
+            local totalCount = nil
+            if okAll and pagesAll then
+                local count = 0
+                while true do
+                    local okPage, pageItems = pcall(function() return pagesAll:GetCurrentPage() end)
+                    if okPage and type(pageItems) == "table" then count += #pageItems end
+                    if pagesAll.IsFinished then break end
+                    local okNext = pcall(function() pagesAll:AdvanceToNextPageAsync() end)
+                    if not okNext then break end
+                    if count > 500 then break end
+                end
+                totalCount = count
+            end
+            if onCount ~= nil then fOnline.Text = tostring(onCount) .. " friends" end
+            if totalCount ~= nil then
+                fAll.Text = tostring(totalCount) .. " friends"
+                if onCount ~= nil then
+                    fOffline.Text = tostring(math.max(0, totalCount - onCount)) .. " friends"
+                end
+            end
+        end
+    end)
+
+    return page
+end
+UI.CreateHomeTab = UI.addHomeTab
+
 UI.SetAssets = UI.setAssets
 Page.AddSection = Page.addSection
 Section.AddLabel = Section.addLabel
@@ -7493,6 +8777,12 @@ Section.AddDropdown = Section.addDropdown
 Section.AddSearchDropdown = Section.addSearchDropdown
 Section.AddMultiDropdown = Section.addMultiDropdown
 Section.AddProgressBar = Section.addProgressBar
+Section.AddRadioGroup = Section.addRadioGroup
+Section.AddNumberInput = Section.addNumberInput
+Section.AddStat = Section.addStat
+Section.AddBadge = Section.addBadge
+Section.AddPlayerPicker = Section.addPlayerPicker
+Section.AddHoldButton = Section.addHoldButton
 Section.UpdateButton = Section.updateButton
 Section.UpdateToggle = Section.updateToggle
 Section.UpdateTextbox = Section.updateTextbox
