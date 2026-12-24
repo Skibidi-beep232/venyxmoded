@@ -1,5 +1,5 @@
 --[[
-    Venyx Modded UI Library 3.0.7 - Memory & Performance Edition
+    Venyx Modded UI Library 3.1.0 - FastBoot & Memory Edition
 
     -- [OPT-ARCHITECTURE] GUIDE FOR FUTURE AI / DEVELOPERS:
     --   Tags used throughout this file:
@@ -14,7 +14,7 @@
     --   [OPT:AI-NOTE] Rules to preserve when adding features:
     --     1. NEVER use table.remove linear scans on ui._connections; keep it as a hash set.
     --     2. NEVER store Instances strongly in _themeObjects; keep weak-key table (__mode = "k").
-    --     3. NEVER bind UserInputService.InputChanged/InputEnded globally per control; bind only on drag.
+    --     3. NEVER bind UserInputService.InputChanged/InputEnded globally per control; bind lazily on drag (main window drag uses a single guarded listener).
     --     4. NEVER call Instance:Clone() + ClearAllChildren() inside click/hover animations.
     --     5. NEVER destroy & recreate Dropdown option Instances on every search keystroke.
     --     6. Keep self._main.Visible = false whenever collapsed so hidden UI stops GPU draw calls.
@@ -878,11 +878,15 @@ local function makeText(parent, text, size, color, font, alignment)
     })
 end
 
-local function makeHandle(section, title, root, valueType)
+local function makeHandle(section, title, root, valueType, explicitFlag)
     local ui = section.page.library
     ui._controlIndex = ui._controlIndex + 1
     local clean = tostring(title or "Control"):gsub("[^%w_%-]", "_")
-    local key = clean .. "_" .. tostring(ui._controlIndex)
+    local hasExplicit = type(explicitFlag) == "string" and explicitFlag ~= ""
+    local key = hasExplicit and explicitFlag or (clean .. "_" .. tostring(ui._controlIndex))
+    if ui._controls[key] and not hasExplicit then
+        key = key .. "_" .. tostring(ui._controlIndex)
+    end
     local handle = {
         Instance = root,
         Options = {},
@@ -1790,7 +1794,7 @@ function UI:addPage(titleOrOptions, icon)
     function page:_buildLazy() return false end
     function page:BuildNow() return false end
 
-    if pageBuilder then
+    if pageBuilder and not isLazy then
         self:BeginBatch()
         safeCall(pageBuilder, page)
         self:EndBatch()
@@ -2562,13 +2566,17 @@ function Page:addSection(titleOrOptions)
                 Options = opts,
                 Kind = kind,
                 ConfigKey = flag,
+                _defaultValue = val,
                 Get = function() return item.value end,
                 Set = function(_, newVal, silent)
                     item.value = newVal
-                    if flag then ui:SetState(flag, newVal, true) end
+                    if flag then ui._state[flag] = newVal end
                     local slot = self._vActive[item.id]
                     if slot then bindSlot(slot, item) end
-                    if not silent then safeCall(item.callback, newVal) end
+                    if not silent then
+                        safeCall(item.callback, newVal)
+                        if ui._scheduleAutoSave then ui:_scheduleAutoSave() end
+                    end
                 end,
             }
             item._handle = handle
@@ -2646,8 +2654,10 @@ end
 Page.AddSection = Page.addSection
 
 -- [OPT:CPU] Removed redundant task.defer(Resize) here; layout AbsoluteContentSize signal handles it.
-function Section:_makeHandle(title, root, kind)
-    local handle = makeHandle(self, title, root, kind)
+function Section:_makeHandle(title, root, kind, optionsOrFlag)
+    local explicitFlag = type(optionsOrFlag) == "table" and (optionsOrFlag.flag or optionsOrFlag.Flag)
+        or (type(optionsOrFlag) == "string" and optionsOrFlag or nil)
+    local handle = makeHandle(self, title, root, kind, explicitFlag)
     table.insert(self.modules, root)
     handle._setTitle = function(_, newTitle)
         local titleObject = root:FindFirstChild("Title")
@@ -2792,19 +2802,18 @@ function Section:addButton(titleOrOptions, callback)
 
         label.TextSize = 0
         tween(label, 0.2, { TextSize = 14 })
-        task.wait(0.2)
-        if not button.Parent then
-            debounce = false
-            return false
-        end
-
-        tween(label, 0.2, { TextSize = 12 })
 
         if type(self._callback) == "function" then
             safeCall(self._callback)
         end
 
-        debounce = false
+        task.delay(0.2, function()
+            if button.Parent then
+                tween(label, 0.2, { TextSize = 12 })
+            end
+            debounce = false
+        end)
+
         return true
     end
 
@@ -2883,14 +2892,14 @@ function Section:addToggle(titleOrOptions, defaultValue, callback)
         Size = UDim2.new(1, -22, 1, -4),
         ZIndex = 2,
         Image = VENYX_MODULE_IMAGE,
-        ImageColor3 = ui.Theme.TextColor,
+        ImageColor3 = value and Color3.fromRGB(68, 214, 118) or ui.Theme.TextColor,
         ScaleType = Enum.ScaleType.Slice,
         SliceCenter = VENYX_MODULE_SLICE,
     })
-    ui:_bindTheme(knob, "ImageColor3", "TextColor")
 
-    local handle = self:_makeHandle(title, row, "Boolean")
+    local handle = self:_makeHandle(title, row, "Boolean", options)
     handle._callback = callback
+    handle._defaultValue = value
     local renderToken = 0
 
     local function render(nextValue)
@@ -2907,16 +2916,16 @@ function Section:addToggle(titleOrOptions, defaultValue, callback)
             ImageColor3 = targetKnobColor,
         })
 
-        task.wait(0.1)
-        if thisToken ~= renderToken or not knob.Parent then
-            return
-        end
-
-        tween(knob, 0.1, {
-            Size = UDim2.new(1, -22, 1, -4),
-            Position = destination,
-            ImageColor3 = targetKnobColor,
-        })
+        task.delay(0.1, function()
+            if thisToken ~= renderToken or not knob.Parent then
+                return
+            end
+            tween(knob, 0.1, {
+                Size = UDim2.new(1, -22, 1, -4),
+                Position = destination,
+                ImageColor3 = targetKnobColor,
+            })
+        end)
     end
 
     local function updateFromCallback(nextTitle, nextValue)
@@ -2966,6 +2975,7 @@ function Section:addToggle(titleOrOptions, defaultValue, callback)
 
     -- [OPT:GPU] Snap knob to initial state directly without spawning 2 unnecessary startup tweens.
     knob.Position = value and UDim2.new(0, 20, 0.5, -6) or UDim2.new(0, 2, 0.5, -6)
+    knob.ImageColor3 = value and Color3.fromRGB(68, 214, 118) or ui.Theme.TextColor
 
     handle:_track(row.MouseButton1Click:Connect(function()
         handle:Set(not value)
@@ -3058,8 +3068,9 @@ function Section:addTextbox(titleOrOptions, defaultValue, callback)
         ZIndex = 5,
     })
     ui:_bindTheme(box, "TextColor3", "TextColor")
-    local handle = self:_makeHandle(title, row, "String")
+    local handle = self:_makeHandle(title, row, "String", options)
     handle._callback = callback
+    handle._defaultValue = value
     handle._suppressTextCallback = false
     function handle:Get() return box.Text end
     function handle:Set(nextValue, silent)
@@ -3158,8 +3169,9 @@ function Section:addKeybind(titleOrOptions, key, callback, changedCallback)
     ui:_bindTheme(keySurface, "ImageColor3", "LightContrast")
     ui:_bindTheme(keyButton, "TextColor3", "TextColor")
 
-    local handle = self:_makeHandle(title, row, "KeyCode")
+    local handle = self:_makeHandle(title, row, "KeyCode", options)
     handle._callback = callback
+    handle._defaultValue = currentKey
     handle._changedCallback = changedCallback
     handle._gameProcessedEvent = gameProcessedEvent
     handle._holdMode = holdMode
@@ -3294,18 +3306,19 @@ function Section:addColorPicker(titleOrOptions, defaultColor, callback)
         AutoButtonColor = false,
     })
 
-    local handle = self:_makeHandle(title, row, "Color3")
+    local handle = self:_makeHandle(title, row, "Color3", options)
     handle._callback = callback
+    handle._defaultValue = value
     handle.Popup = nil
     local popup, popupTitle, canvas, canvasCursor, hueBar, hueSelect, rgbBoxes
     local popupOpen = false
     local draggingMode = nil
-    local activeTouchId = nil
+    local activeTouch = nil
     local popupTween = nil
     local dragChangedConn, dragEndedConn
 
     local function stopDrag()
-        draggingMode, activeTouchId = nil, nil
+        draggingMode, activeTouch = nil, nil
         if dragChangedConn then dragChangedConn:Disconnect(); dragChangedConn = nil end
         if dragEndedConn then dragEndedConn:Disconnect(); dragEndedConn = nil end
     end
@@ -3379,7 +3392,7 @@ function Section:addColorPicker(titleOrOptions, defaultColor, callback)
         stopDrag()
         draggingMode = mode
         if inputObject.UserInputType == Enum.UserInputType.Touch then
-            activeTouchId = inputObject.TouchId
+            activeTouch = inputObject
         end
         if mode == "Canvas" then
             setCanvasFromInput(inputObject.Position)
@@ -3389,13 +3402,13 @@ function Section:addColorPicker(titleOrOptions, defaultColor, callback)
         dragChangedConn = UserInputService.InputChanged:Connect(function(changed)
             if not draggingMode then return end
             if changed.UserInputType == Enum.UserInputType.MouseMovement
-                or (changed.UserInputType == Enum.UserInputType.Touch and changed.TouchId == activeTouchId) then
+                or (changed.UserInputType == Enum.UserInputType.Touch and changed == activeTouch) then
                 if draggingMode == "Canvas" then setCanvasFromInput(changed.Position) else setHueFromInput(changed.Position) end
             end
         end)
         dragEndedConn = UserInputService.InputEnded:Connect(function(ended)
             if ended.UserInputType == Enum.UserInputType.MouseButton1
-                or (ended.UserInputType == Enum.UserInputType.Touch and ended.TouchId == activeTouchId) then
+                or (ended.UserInputType == Enum.UserInputType.Touch and ended == activeTouch) then
                 stopDrag()
             end
         end)
@@ -3763,11 +3776,12 @@ function Section:addSlider(titleOrOptions, defaultValue, minValue, maxValue, cal
     })
     ui:_bindTheme(circle, "ImageColor3", "TextColor")
 
-    local handle = self:_makeHandle(title, slider, "Number")
+    local handle = self:_makeHandle(title, slider, "Number", options)
     handle._callback = callback
+    handle._defaultValue = value
     local dragging = false
     local dragType
-    local activeTouchId
+    local activeTouch
     local function normalize(nextValue)
         local clamped = math.clamp(tonumber(nextValue) or minimum, minimum, maximum)
         local snapped = minimum + math.floor(((clamped - minimum) / step) + 0.5) * step
@@ -3791,14 +3805,14 @@ function Section:addSlider(titleOrOptions, defaultValue, minValue, maxValue, cal
     -- Eliminates idle mousemove callbacks across all sliders.
     local sliderChangedConn, sliderEndedConn
     local function stopSliderDrag()
-        dragging, dragType, activeTouchId = false, nil, nil
+        dragging, dragType, activeTouch = false, nil, nil
         if sliderChangedConn then sliderChangedConn:Disconnect(); sliderChangedConn = nil end
         if sliderEndedConn then sliderEndedConn:Disconnect(); sliderEndedConn = nil end
     end
 
-    local function startSliderDrag(nextType, touchId, x)
+    local function startSliderDrag(nextType, touchObj, x)
         stopSliderDrag()
-        dragging, dragType, activeTouchId = true, nextType, touchId
+        dragging, dragType, activeTouch = true, nextType, touchObj
         setFromX(x)
         tween(circle, 0.1, { ImageTransparency = 0 })
         sliderChangedConn = UserInputService.InputChanged:Connect(function(changed)
@@ -3806,13 +3820,13 @@ function Section:addSlider(titleOrOptions, defaultValue, minValue, maxValue, cal
             if dragType == "Mouse" and changed.UserInputType == Enum.UserInputType.MouseMovement then
                 setFromX(changed.Position.X)
             elseif dragType == "Touch" and changed.UserInputType == Enum.UserInputType.Touch
-                and changed.TouchId == activeTouchId then
+                and changed == activeTouch then
                 setFromX(changed.Position.X)
             end
         end)
         sliderEndedConn = UserInputService.InputEnded:Connect(function(ended)
             local isEnd = (dragType == "Mouse" and ended.UserInputType == Enum.UserInputType.MouseButton1)
-                or (dragType == "Touch" and ended.UserInputType == Enum.UserInputType.Touch and ended.TouchId == activeTouchId)
+                or (dragType == "Touch" and ended.UserInputType == Enum.UserInputType.Touch and ended == activeTouch)
             if isEnd then
                 stopSliderDrag()
                 task.delay(0.5, function()
@@ -3826,7 +3840,7 @@ function Section:addSlider(titleOrOptions, defaultValue, minValue, maxValue, cal
         if inputObject.UserInputType == Enum.UserInputType.MouseButton1 then
             startSliderDrag("Mouse", nil, inputObject.Position.X)
         elseif inputObject.UserInputType == Enum.UserInputType.Touch then
-            startSliderDrag("Touch", inputObject.TouchId, inputObject.Position.X)
+            startSliderDrag("Touch", inputObject, inputObject.Position.X)
         end
     end))
     local origSliderDestroy = handle.Destroy
@@ -3987,7 +4001,7 @@ function Section:_addDropdown(titleOrOptions, list, defaultValue, callback, mult
     local generation = 0
     local optionConnections = {}
     local visibleOptionCount = 0
-    local handle = self:_makeHandle(title, row, multiple and "Table" or "String")
+    local handle = self:_makeHandle(title, row, multiple and "Table" or "String", options)
     handle._callback = onChanged
 
     local function selectedArray()
@@ -4484,8 +4498,9 @@ function Section:addProgressBar(titleOrOptions, initialValue, callback)
     ui:_bindTheme(valueLabel, "TextColor3", "TextColor")
     ui:_bindTheme(track, "ImageColor3", "LightContrast")
     ui:_bindTheme(fill, "ImageColor3", "TextColor")
-    local handle = self:_makeHandle(title, row, "Number")
+    local handle = self:_makeHandle(title, row, "Number", options)
     handle._callback = callback
+    handle._defaultValue = value
     function handle:Set(nextValue, silent)
         value = math.clamp(tonumber(nextValue) or 0, 0, 100)
         tween(fill, 0.2, { Size = UDim2.new(value / 100, 0, 1, 0) })
@@ -4589,8 +4604,9 @@ function Section:addRangeSlider(titleOrOptions, defaultMin, defaultMax, minValue
     local minThumb = makeThumb("MinThumb")
     local maxThumb = makeThumb("MaxThumb")
 
-    local handle = self:_makeHandle(title, root, "Range")
+    local handle = self:_makeHandle(title, root, "Range", options)
     handle._callback = options.callback
+    handle._defaultValue = { min = curMin, max = curMax }
     handle._titleLabel = label
 
     local function refresh()
@@ -4717,8 +4733,9 @@ function Section:addSegmentedControl(titleOrOptions, items, defaultValue, callba
         Transparency = 0.65,
     })
 
-    local handle = self:_makeHandle(title, root, "Segmented")
+    local handle = self:_makeHandle(title, root, "Segmented", options)
     handle._callback = options.callback
+    handle._defaultValue = selected
     handle._titleLabel = label
 
     local buttons = {}
@@ -4839,8 +4856,9 @@ function Section:addStepper(titleOrOptions, defaultValue, minValue, maxValue, st
     ui:_bindTheme(plusBtn, "TextColor3", "TextColor")
     ui:_bindTheme(valLbl, "TextColor3", "TextColor")
 
-    local handle = self:_makeHandle(title, root, "Stepper")
+    local handle = self:_makeHandle(title, root, "Stepper", options)
     handle._callback = options.callback
+    handle._defaultValue = val
     handle._titleLabel = label
 
     local function setVal(nextV, silent)
@@ -4925,8 +4943,9 @@ function Section:addXYPad(titleOrOptions, defaultX, defaultY, callback)
     create("UICorner", dot, { CornerRadius = UDim.new(1, 0) })
     ui:_bindTheme(dot, "BackgroundColor3", "ModernAccent")
 
-    local handle = self:_makeHandle(title, root, "XYPad")
+    local handle = self:_makeHandle(title, root, "XYPad", options)
     handle._callback = options.callback
+    handle._defaultValue = { x = curX, y = curY }
     handle._titleLabel = label
 
     local function refresh()
@@ -4961,6 +4980,7 @@ function Section:addXYPad(titleOrOptions, defaultX, defaultY, callback)
     end))
 
     function handle:Set(x, y, silent)
+        if type(x) == "table" then silent, x, y = y, x.x, x.y end
         curX = math.clamp(tonumber(x) or curX, -1, 1)
         curY = math.clamp(tonumber(y) or curY, -1, 1)
         refresh()
@@ -5454,13 +5474,24 @@ local function restoreSerializable(value)
 end
 
 -- [OPT:SCALE] Headless State store decoupled from UI Instances (safe for lazy tabs).
+function UI:_scheduleAutoSave()
+    if not self._autoSave or self._destroyed or self._importingConfig then return end
+    local _, cfgPath = self:GetConfigPath(self._configFileName or "VenyxConfig", self._configFolder)
+    self:SaveConfigDebounced(cfgPath, 0.4)
+end
+
 function UI:SetState(flag, value, silent)
     local key = tostring(flag or "")
     if key == "" then return self end
     self._state[key] = value
-    local handle = self._controls[key]
-    if handle and not handle._destroyed and type(handle.Set) == "function" then
-        pcall(function() handle:Set(value, true) end)
+    self._inSetState = self._inSetState or {}
+    if not self._inSetState[key] then
+        self._inSetState[key] = true
+        local handle = self._controls[key]
+        if handle and not handle._destroyed and type(handle.Set) == "function" then
+            pcall(function() handle:Set(value, true) end)
+        end
+        self._inSetState[key] = nil
     end
     if not silent then
         local listeners = self._stateListeners[key]
@@ -5469,6 +5500,7 @@ function UI:SetState(flag, value, silent)
                 safeFire(cb, value)
             end
         end
+        self:_scheduleAutoSave()
     end
     return self
 end
@@ -5525,6 +5557,8 @@ function UI:ImportConfig(config)
     if type(config) ~= "table" or type(config.Controls) ~= "table" then
         return false, "Invalid config format"
     end
+    local prevImporting = self._importingConfig
+    self._importingConfig = true
     local count = 0
     for key, value in pairs(config.Controls) do
         local restored = restoreSerializable(value)
@@ -5552,6 +5586,7 @@ function UI:ImportConfig(config)
             end
         end
     end
+    self._importingConfig = prevImporting
     return true, count
 end
 
@@ -5568,7 +5603,26 @@ function UI:SaveConfig(fileName, force)
     if not force and encoded == self._lastSavedJson then
         return true, "unchanged"
     end
-    local okWrite, result = pcall(writer, tostring(fileName or "VenyxConfig.json"), encoded)
+    local targetPath = tostring(fileName or "VenyxConfig.json")
+    if type(makefolder) == "function" then
+        local normalized = targetPath:gsub("\\", "/")
+        local folderPath = normalized:match("^(.*)/[^/]+$")
+        if folderPath and folderPath ~= "" then
+            local acc = ""
+            for part in folderPath:gmatch("[^/]+") do
+                acc = acc == "" and part or (acc .. "/" .. part)
+                local exists = false
+                if type(isfolder) == "function" then
+                    local okCheck, resCheck = pcall(isfolder, acc)
+                    exists = okCheck and resCheck == true
+                end
+                if not exists then
+                    pcall(makefolder, acc)
+                end
+            end
+        end
+    end
+    local okWrite, result = pcall(writer, targetPath, encoded)
     if not okWrite then return false, tostring(result) end
     self._lastSavedJson = encoded
     return true
@@ -6135,10 +6189,14 @@ function UI:OpenSettings()
         cfgSec:addTextbox("Profile Name", activeCfg, function(txt)
             if txt ~= "" then activeCfg = txt end
         end)
-        cfgSec:addButton("Save Config (Debounced)", function()
+        cfgSec:addButton("Save Config", function()
             local _, p = self:GetConfigPath(activeCfg)
-            self:SaveConfigDebounced(p, 0.25)
-            self:Toast({ title = "Config Saved", subtitle = p, duration = 2.5 })
+            local ok, res = self:SaveConfig(p, true)
+            if ok then
+                self:Toast({ title = (res == "unchanged") and "Config Unchanged" or "Config Saved", subtitle = p, duration = 2.5 })
+            else
+                self:Toast({ title = "Save Failed", subtitle = tostring(res), duration = 3 })
+            end
         end)
         cfgSec:addButton("Load Config", function()
             local _, p = self:GetConfigPath(activeCfg)
@@ -6621,7 +6679,7 @@ function UI:ListConfigs(folder)
     if not ok or type(files) ~= "table" then return {} end
     local names = {}
     for _, p in ipairs(files) do
-        local base = tostring(p):match("([^/\]+)%.json$")
+        local base = tostring(p):match("([^/\\]+)%.json$")
         if base then names[#names + 1] = base end
     end
     return names
@@ -7271,7 +7329,7 @@ function Venyx.new(options)
     self:_connect(reopenButton.Activated, function() self:toggle(true) end)
 
     local dragging = false
-    local dragType, activeTouchId, dragStart, startPosition
+    local dragType, activeTouch, dragStart, startPosition
     self:_connect(dragArea.InputBegan, function(inputObject)
         if inputObject.UserInputType == Enum.UserInputType.MouseButton1 then
             dragging = true
@@ -7281,7 +7339,7 @@ function Venyx.new(options)
         elseif inputObject.UserInputType == Enum.UserInputType.Touch and self._mobileEnabled then
             dragging = true
             dragType = "Touch"
-            activeTouchId = inputObject.TouchId
+            activeTouch = inputObject
             dragStart = inputObject.Position
             startPosition = main.Position
         end
@@ -7289,7 +7347,7 @@ function Venyx.new(options)
     self:_connect(UserInputService.InputChanged, function(inputObject)
         if not dragging then return end
         local valid = (dragType == "Mouse" and inputObject.UserInputType == Enum.UserInputType.MouseMovement)
-            or (dragType == "Touch" and inputObject.UserInputType == Enum.UserInputType.Touch and inputObject.TouchId == activeTouchId)
+            or (dragType == "Touch" and inputObject.UserInputType == Enum.UserInputType.Touch and inputObject == activeTouch)
         if valid then
             local delta = inputObject.Position - dragStart
             main.Position = UDim2.new(
@@ -7301,8 +7359,8 @@ function Venyx.new(options)
     self:_connect(UserInputService.InputEnded, function(inputObject)
         if dragType == "Mouse" and inputObject.UserInputType == Enum.UserInputType.MouseButton1 then
             dragging, dragType = false, nil
-        elseif dragType == "Touch" and inputObject.UserInputType == Enum.UserInputType.Touch and inputObject.TouchId == activeTouchId then
-            dragging, dragType, activeTouchId = false, nil, nil
+        elseif dragType == "Touch" and inputObject.UserInputType == Enum.UserInputType.Touch and inputObject == activeTouch then
+            dragging, dragType, activeTouch = false, nil, nil
         end
     end)
 
