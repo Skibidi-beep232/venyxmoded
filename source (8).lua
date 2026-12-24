@@ -1293,10 +1293,10 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
             local centerPx = yScale * parentH + yOff
             if centerPx < 8 then centerPx = 14 end
 
-            -- Centered text (e.g. HoldButton) places badge cleanly on right side
+            -- Centered text (e.g. Button / HoldButton) places badge cleanly inside right edge, vertically centered
             if titleLbl.TextXAlignment == Enum.TextXAlignment.Center then
                 infoBtn.AnchorPoint = Vector2.new(1, 0.5)
-                infoBtn.Position = UDim2.new(1, -10, 0, math.floor(centerPx + 0.5))
+                infoBtn.Position = UDim2.new(1, -10, 0.5, 0)
                 return
             end
 
@@ -1399,18 +1399,28 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
                 tipLbl.Text = textStr
             end
 
-            -- Position vertically centered next to the 'i' badge, flipping left if near screen edge
-            local absPos = infoBtn.AbsolutePosition
-            local absSize = infoBtn.AbsoluteSize
+            -- Position right outside the LEFT edge of the main menu window, aligned vertically to the component frame.
+            -- Falls back to the RIGHT edge only if the menu is too close to the left screen edge.
+            local compObj = (self.Instance and self.Instance:IsA("GuiObject")) and self.Instance or infoBtn
+            local compPos = compObj.AbsolutePosition
+            local compSize = compObj.AbsoluteSize
+            local menuObj = (ui._main and ui._main:IsA("GuiObject")) and ui._main or compObj
+            local menuPos = menuObj.AbsolutePosition
+            local menuSize = menuObj.AbsoluteSize
             local cam = Workspace.CurrentCamera
             local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-            local gap = 7
-            local x = absPos.X + absSize.X + gap
-            if x + tipW + 8 > vp.X then
-                x = math.max(8, absPos.X - tipW - gap)
+            local gap = 8
+            local x = menuPos.X - tipW - gap
+            if x < 8 then
+                local rightX = menuPos.X + menuSize.X + gap
+                if rightX + tipW + 8 <= vp.X then
+                    x = rightX
+                else
+                    x = 8
+                end
             end
-            local badgeCenterY = absPos.Y + absSize.Y * 0.5
-            local y = math.clamp(badgeCenterY - tipH * 0.5, 8, math.max(8, vp.Y - tipH - 8))
+            local compCenterY = compPos.Y + compSize.Y * 0.5
+            local y = math.clamp(compCenterY - tipH * 0.5, 8, math.max(8, vp.Y - tipH - 8))
             tip.Position = UDim2.new(0, math.floor(x + 0.5), 0, math.floor(y + 0.5))
             tip.BackgroundTransparency = 0.65
             tipLbl.TextTransparency = 0.6
@@ -8649,8 +8659,9 @@ function UI:addHomeTab(options)
             local cDesc = makeText(card, cardDesc, 10, self.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
             cDesc.TextTransparency = 0.35
             cDesc.TextWrapped = true
-            cDesc.Position = UDim2.new(0, 12, 0, 28)
-            cDesc.Size = UDim2.new(1, -24, 0, 28)
+            cDesc.TextYAlignment = Enum.TextYAlignment.Top
+            cDesc.Position = UDim2.new(0, 12, 0, 30)
+            cDesc.Size = UDim2.new(1, -24, 0, 44)
             cDesc.ZIndex = 3
             self:_bindTheme(cDesc, "TextColor3", "TextColor")
         end
@@ -8671,35 +8682,38 @@ function UI:addHomeTab(options)
             tile.Text = ""
             self:_connect(tile.MouseButton1Click, onClick)
         end
+        tile.ClipsDescendants = true
         create("UICorner", tile, { CornerRadius = UDim.new(0, 5) })
         self:_bindTheme(tile, "BackgroundColor3", "LightContrast")
         local tLbl = makeText(tile, labelText, 10, self.Theme.TextColor, Enum.Font.GothamSemibold, Enum.TextXAlignment.Left)
         tLbl.Position = UDim2.new(0, 8, 0, 6)
         tLbl.Size = UDim2.new(1, -16, 0, 13)
+        tLbl.TextTruncate = Enum.TextTruncate.AtEnd
         tLbl.ZIndex = 4
         self:_bindTheme(tLbl, "TextColor3", "TextColor")
         local vLbl = makeText(tile, valueText, 10, self.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
         vLbl.TextTransparency = 0.25
         vLbl.Position = UDim2.new(0, 8, 0, 20)
         vLbl.Size = UDim2.new(1, -16, 0, 13)
+        vLbl.TextTruncate = Enum.TextTruncate.AtEnd
         vLbl.ZIndex = 4
         self:_bindTheme(vLbl, "TextColor3", "TextColor")
         return tile, vLbl
     end
 
     -- Left Column: Server Info Card
-    local serverCard = makeCard("ServerCard", UDim2.new(0, 0, 0, 78), UDim2.new(0.5, -5, 0, 178),
+    local serverCard = makeCard("ServerCard", UDim2.new(0, 0, 0, 78), UDim2.new(0.5, -5, 0, 192),
         "Server", "Information on the session you're currently in.")
     local _, playersVal = makeTile(serverCard, "Players", tostring(#Players:GetPlayers()) .. " playing",
-        UDim2.new(0, 10, 0, 58), UDim2.new(0.5, -13, 0, 38))
+        UDim2.new(0, 10, 0, 62), UDim2.new(0.5, -13, 0, 38))
     local _, maxVal = makeTile(serverCard, "Max Players", tostring(Players.MaxPlayers or 0) .. " slots",
-        UDim2.new(0.5, 3, 0, 58), UDim2.new(0.5, -13, 0, 38))
+        UDim2.new(0.5, 3, 0, 62), UDim2.new(0.5, -13, 0, 38))
     local _, pingVal = makeTile(serverCard, "Latency", "-- ms",
-        UDim2.new(0, 10, 0, 102), UDim2.new(0.5, -13, 0, 38))
+        UDim2.new(0, 10, 0, 105), UDim2.new(0.5, -13, 0, 38))
     local _, uptimeVal = makeTile(serverCard, "Uptime", "0m 0s",
-        UDim2.new(0.5, 3, 0, 102), UDim2.new(0.5, -13, 0, 38))
+        UDim2.new(0.5, 3, 0, 105), UDim2.new(0.5, -13, 0, 38))
     makeTile(serverCard, "JobId", "Tap to copy",
-        UDim2.new(0, 10, 0, 144), UDim2.new(0.5, -13, 0, 26), function()
+        UDim2.new(0, 10, 0, 148), UDim2.new(0.5, -13, 0, 36), function()
             if type(setclipboard) == "function" then
                 pcall(setclipboard, tostring(game.JobId or ""))
                 self:Toast({ title = "Copied JobId", subtitle = tostring(game.JobId or ""), duration = 2 })
@@ -8708,7 +8722,7 @@ function UI:addHomeTab(options)
             end
         end)
     makeTile(serverCard, "PlaceId", tostring(game.PlaceId or 0),
-        UDim2.new(0.5, 3, 0, 144), UDim2.new(0.5, -13, 0, 26), function()
+        UDim2.new(0.5, 3, 0, 148), UDim2.new(0.5, -13, 0, 36), function()
             if type(setclipboard) == "function" then
                 pcall(setclipboard, tostring(game.PlaceId or 0))
                 self:Toast({ title = "Copied PlaceId", subtitle = tostring(game.PlaceId or 0), duration = 2 })
@@ -8723,8 +8737,8 @@ function UI:addHomeTab(options)
     local bannerSub = tostring(bannerCfg.subtitle or (options.discord and "Tap to copy invite link." or "Tap to copy hub info."))
     local bannerBtn = create("TextButton", container, {
         Name = "ActionBanner",
-        Position = UDim2.new(0, 0, 0, 266),
-        Size = UDim2.new(0.5, -5, 0, 60),
+        Position = UDim2.new(0, 0, 0, 278),
+        Size = UDim2.new(0.5, -5, 0, 56),
         BackgroundColor3 = bannerCfg.color or Color3.fromRGB(88, 101, 242),
         BackgroundTransparency = 0.2,
         BorderSizePixel = 0,
