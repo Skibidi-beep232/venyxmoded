@@ -995,12 +995,23 @@ local function makeHandle(section, title, root, valueType)
     -- [OPT:UX][OPT:SCALE] Expandable inline Gear sub-settings attached to ANY control row
     -- (e.g., toggle:AddGear(function(sub) sub:addToggle(...); sub:addDropdown(...) end)).
     -- Lazy-built on first click so unused controls pay ZERO Instance/RAM cost.
+    local function getAccessoryRightOffset(slotKind)
+        local base = (self._type == "Boolean") and -58 or -118
+        if self._type == "Button" then base = -10 end
+        if slotKind == "info" and self._gearBtn then
+            return base - 22
+        elseif slotKind == "gear" and self._infoBtn then
+            return base - 22
+        end
+        return base
+    end
+
+    -- [OPT:UX] Floating Gear Popover (overlaps adjacent UI cleanly with smooth fade+slide).
     function handle:AddGear(builderFn)
         if type(builderFn) ~= "function" or not self.Instance then return self end
         if self._gearBtn then return self end
 
-        local rightPad = (self._type == "Boolean") and -58 or -118
-        if self._type == "Button" then rightPad = -10 end
+        local rightPad = getAccessoryRightOffset("gear")
         local gearBtn = create("ImageButton", self.Instance, {
             Name = "ExpandGear",
             AnchorPoint = Vector2.new(1, 0.5),
@@ -1029,73 +1040,240 @@ local function makeHandle(section, title, root, valueType)
         ui:_bindTheme(gIcon, "ImageColor3", "TextColor")
 
         local subOpen = false
-        local subFrame = nil
+        local popover = nil
         local subBuilt = false
+        local outsideConn = nil
+        local animToken = 0
         self._gearBtn = gearBtn
 
+        local function closePopover()
+            if not subOpen then return end
+            subOpen = false
+            animToken += 1
+            local tok = animToken
+            if outsideConn then
+                ui:_disconnectTracked(outsideConn)
+                outsideConn = nil
+            end
+            tween(gIcon, 0.2, { Rotation = 0, ImageColor3 = ui.Theme.TextColor }, nil, nil, ui)
+            if popover and popover.Parent then
+                tween(popover, 0.16, { BackgroundTransparency = 1 }, nil, nil, ui)
+                task.delay(0.17, function()
+                    if tok == animToken and not subOpen and popover and popover.Parent then
+                        popover.Visible = false
+                    end
+                end)
+            end
+        end
+
+        local function positionPopover()
+            if not popover or not popover.Parent or not gearBtn.Parent then return end
+            local absPos = gearBtn.AbsolutePosition
+            local absSize = gearBtn.AbsoluteSize
+            local cam = Workspace.CurrentCamera
+            local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+            local popW = 216
+            local popH = math.max(40, popover.AbsoluteSize.Y)
+            local targetX = absPos.X + absSize.X + 8
+            if targetX + popW > vp.X - 10 then
+                targetX = math.max(10, absPos.X - popW - 8)
+            end
+            local targetY = math.clamp(absPos.Y - 6, 10, math.max(10, vp.Y - popH - 10))
+            popover.Position = UDim2.new(0, targetX, 0, targetY)
+        end
+
         self:_track(gearBtn.Activated:Connect(function()
-            subOpen = not subOpen
-            if subOpen and not subBuilt then
+            if subOpen then
+                closePopover()
+                return
+            end
+            if ui._activeGearClose and ui._activeGearClose ~= closePopover then
+                pcall(ui._activeGearClose)
+            end
+            subOpen = true
+            ui._activeGearClose = closePopover
+            animToken += 1
+
+            if not subBuilt then
                 subBuilt = true
-                subFrame = create("Frame", section.container, {
-                    Name = (self.Instance.Name or "Control") .. "_GearDrawer",
-                    BackgroundColor3 = ui.Theme.Accent,
-                    BackgroundTransparency = 0.35,
+                popover = create("Frame", ui._gui, {
+                    Name = (self.Instance.Name or "Control") .. "_GearPopover",
+                    BackgroundColor3 = ui.Theme.Background,
+                    BackgroundTransparency = 0.04,
                     BorderSizePixel = 0,
-                    Size = UDim2.new(1, -12, 0, 0),
+                    Size = UDim2.new(0, 216, 0, 0),
                     AutomaticSize = Enum.AutomaticSize.Y,
-                    LayoutOrder = (self.Instance.LayoutOrder or 1),
-                    Visible = true,
-                    ZIndex = 3,
+                    Visible = false,
+                    ZIndex = 45,
                 })
-                create("UICorner", subFrame, { CornerRadius = UDim.new(0, 4) })
-                create("UIStroke", subFrame, {
-                    Color = ui.Theme.ModernAccent,
+                create("UICorner", popover, { CornerRadius = UDim.new(0, 6) })
+                create("UIStroke", popover, {
+                    Color = ui.Theme.LightContrast,
                     Thickness = 1,
-                    Transparency = 0.65,
+                    Transparency = 0.2,
                 })
-                create("UIPadding", subFrame, {
-                    PaddingTop = UDim.new(0, 4),
-                    PaddingBottom = UDim.new(0, 4),
+                create("UIPadding", popover, {
+                    PaddingTop = UDim.new(0, 6),
+                    PaddingBottom = UDim.new(0, 6),
                     PaddingLeft = UDim.new(0, 8),
-                    PaddingRight = UDim.new(0, 6),
+                    PaddingRight = UDim.new(0, 8),
                 })
-                local subLayout = create("UIListLayout", subFrame, {
+                local subLayout = create("UIListLayout", popover, {
                     SortOrder = Enum.SortOrder.LayoutOrder,
                     Padding = UDim.new(0, 4),
                 })
-                ui:_bindTheme(subFrame, "BackgroundColor3", "Accent")
+                ui:_bindTheme(popover, "BackgroundColor3", "Background")
 
-                -- Lightweight Section proxy that parents child controls inside the drawer
                 local subSection = setmetatable({
                     page = section.page,
                     title = tostring(title) .. " Settings",
-                    container = subFrame,
+                    container = popover,
                     layout = subLayout,
-                    outer = subFrame,
+                    outer = popover,
                     modules = {},
                     _handles = {},
                     _destroyed = false,
                     _isGearDrawer = true,
                 }, Section)
-                function subSection:Resize()
-                    section:Resize(true)
-                end
+                function subSection:Resize() end
 
-                self._gearDrawer = subFrame
+                ui._overlays = ui._overlays or {}
+                ui._overlays[popover] = true
+                self._gearDrawer = popover
                 self._gearSection = subSection
                 safeCall(builderFn, subSection)
             end
-            if subFrame then
-                subFrame.Visible = subOpen
-                subFrame.LayoutOrder = (self.Instance.LayoutOrder or 1)
-            end
-            gIcon.ImageColor3 = subOpen and ui.Theme.ModernAccent or ui.Theme.TextColor
-            section:Resize(true)
+
+            popover.Visible = true
+            popover.BackgroundTransparency = 0.5
+            positionPopover()
+            tween(gIcon, 0.22, { Rotation = 90, ImageColor3 = ui.Theme.ModernAccent }, nil, nil, ui)
+            tween(popover, 0.18, { BackgroundTransparency = 0.04 }, nil, nil, ui)
+
+            if outsideConn then ui:_disconnectTracked(outsideConn) end
+            outsideConn = ui:_connect(UserInputService.InputBegan, function(inp)
+                if not subOpen or not popover or not popover.Parent then return end
+                if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+                    local mp = inp.Position
+                    local pPos, pSize = popover.AbsolutePosition, popover.AbsoluteSize
+                    local gPos, gSize = gearBtn.AbsolutePosition, gearBtn.AbsoluteSize
+                    local inPop = mp.X >= pPos.X and mp.X <= pPos.X + pSize.X and mp.Y >= pPos.Y and mp.Y <= pPos.Y + pSize.Y
+                    local inGear = mp.X >= gPos.X and mp.X <= gPos.X + gSize.X and mp.Y >= gPos.Y and mp.Y <= gPos.Y + gSize.Y
+                    if not inPop and not inGear then
+                        closePopover()
+                    end
+                end
+            end)
         end))
         return self
     end
     handle.addGear = handle.AddGear
+
+    -- [OPT:UX] Per-component Info Tooltip ("i" badge; hover or click/tap to show details beside component).
+    function handle:AddInfo(infoText)
+        if not infoText or tostring(infoText) == "" or not self.Instance then return self end
+        if self._infoBtn then return self end
+        local textStr = tostring(infoText)
+        local rightPad = getAccessoryRightOffset("info")
+        local infoBtn = create("TextButton", self.Instance, {
+            Name = "InfoBadge",
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, rightPad, 0.5, 0),
+            Size = UDim2.new(0, 16, 0, 16),
+            BackgroundColor3 = ui.Theme.LightContrast,
+            BackgroundTransparency = 0.35,
+            BorderSizePixel = 0,
+            AutoButtonColor = false,
+            Font = Enum.Font.GothamBold,
+            Text = "i",
+            TextColor3 = ui.Theme.TextColor,
+            TextSize = 10,
+            ZIndex = 6,
+        })
+        create("UICorner", infoBtn, { CornerRadius = UDim.new(1, 0) })
+        ui:_bindTheme(infoBtn, "BackgroundColor3", "LightContrast")
+        ui:_bindTheme(infoBtn, "TextColor3", "TextColor")
+        self._infoBtn = infoBtn
+
+        local tip = nil
+        local tipOpen = false
+        local tok = 0
+
+        local function showTip()
+            if tipOpen or ui._destroyed then return end
+            tipOpen = true
+            tok += 1
+            if not tip then
+                tip = create("Frame", ui._gui, {
+                    Name = "VenyxInfoTooltip",
+                    BackgroundColor3 = ui.Theme.Background,
+                    BackgroundTransparency = 0.05,
+                    BorderSizePixel = 0,
+                    AutomaticSize = Enum.AutomaticSize.XY,
+                    Visible = false,
+                    ZIndex = 48,
+                })
+                create("UICorner", tip, { CornerRadius = UDim.new(0, 5) })
+                create("UIStroke", tip, {
+                    Color = ui.Theme.ModernAccent,
+                    Thickness = 1,
+                    Transparency = 0.45,
+                })
+                create("UIPadding", tip, {
+                    PaddingTop = UDim.new(0, 5),
+                    PaddingBottom = UDim.new(0, 5),
+                    PaddingLeft = UDim.new(0, 8),
+                    PaddingRight = UDim.new(0, 8),
+                })
+                local lbl = makeText(tip, textStr, 11, ui.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
+                lbl.AutomaticSize = Enum.AutomaticSize.XY
+                lbl.TextWrapped = true
+                lbl.Size = UDim2.new(0, 0, 0, 0)
+                lbl.ZIndex = 49
+                local constraint = Instance.new("UISizeConstraint")
+                constraint.MaxSize = Vector2.new(210, 120)
+                constraint.Parent = lbl
+                ui:_bindTheme(tip, "BackgroundColor3", "Background")
+                ui:_bindTheme(lbl, "TextColor3", "TextColor")
+                ui._overlays = ui._overlays or {}
+                ui._overlays[tip] = true
+            end
+            local absPos = infoBtn.AbsolutePosition
+            local absSize = infoBtn.AbsoluteSize
+            local cam = Workspace.CurrentCamera
+            local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+            local x = absPos.X + absSize.X + 8
+            if x + 220 > vp.X then x = math.max(8, absPos.X - 220) end
+            local y = math.clamp(absPos.Y - 4, 8, math.max(8, vp.Y - 60))
+            tip.Position = UDim2.new(0, x, 0, y)
+            tip.BackgroundTransparency = 0.6
+            tip.Visible = true
+            tween(tip, 0.14, { BackgroundTransparency = 0.05 }, nil, nil, ui)
+        end
+
+        local function hideTip()
+            if not tipOpen then return end
+            tipOpen = false
+            tok += 1
+            local myTok = tok
+            if tip and tip.Parent then
+                tween(tip, 0.12, { BackgroundTransparency = 1 }, nil, nil, ui)
+                task.delay(0.13, function()
+                    if myTok == tok and not tipOpen and tip and tip.Parent then
+                        tip.Visible = false
+                    end
+                end)
+            end
+        end
+
+        self:_track(infoBtn.MouseEnter:Connect(showTip))
+        self:_track(infoBtn.MouseLeave:Connect(hideTip))
+        self:_track(infoBtn.Activated:Connect(function()
+            if tipOpen then hideTip() else showTip() end
+        end))
+        return self
+    end
+    handle.addInfo = handle.AddInfo
 
     function handle:Update(options)
         options = options or {}
@@ -1867,15 +2045,37 @@ function Page:addSection(titleOrOptions)
     function section:SetCollapsed(collapsed)
         if not self._collapsible then return self end
         self._collapsed = collapsed == true
+        self._collapseAnimToken = (self._collapseAnimToken or 0) + 1
+        local tok = self._collapseAnimToken
         if self._chevron then
             self._chevron.Text = self._collapsed and "+" or "–"
+            tween(self._chevron, 0.18, { Rotation = self._collapsed and 90 or 0 }, nil, nil, self.page and self.page.library)
         end
-        for _, child in ipairs(self.container:GetChildren()) do
-            if child:IsA("GuiObject") and child ~= self.titleLabel then
-                child.Visible = not self._collapsed
+        local ui = self.page and self.page.library
+        if not self._collapsed then
+            for _, child in ipairs(self.container:GetChildren()) do
+                if child:IsA("GuiObject") and child ~= self.titleLabel then
+                    child.Visible = true
+                end
             end
+            local targetH = self.layout and self.layout.AbsoluteContentSize.Y or 20
+            tween(self.container, 0.22, { Size = UDim2.new(1, -16, 0, targetH) }, nil, nil, ui)
+            tween(self.outer, 0.22, { Size = UDim2.new(1, -10, 0, math.max(28, targetH + 16)) }, nil, nil, ui)
+            if self.page then self.page:Resize() end
+        else
+            tween(self.container, 0.2, { Size = UDim2.new(1, -16, 0, 20) }, nil, nil, ui)
+            tween(self.outer, 0.2, { Size = UDim2.new(1, -10, 0, 36) }, nil, nil, ui)
+            task.delay(0.21, function()
+                if tok == self._collapseAnimToken and self._collapsed and not self._destroyed then
+                    for _, child in ipairs(self.container:GetChildren()) do
+                        if child:IsA("GuiObject") and child ~= self.titleLabel then
+                            child.Visible = false
+                        end
+                    end
+                    if self.page then self.page:Resize() end
+                end
+            end)
         end
-        self:Resize(true)
         return self
     end
 
@@ -4273,6 +4473,472 @@ function Section:addProgressBar(titleOrOptions, initialValue, callback)
     end
     return handle
 end
+
+-- [OPT:UX] Dual-Thumb Range Slider (Classic Venyx track + active span highlight)
+function Section:addRangeSlider(titleOrOptions, defaultMin, defaultMax, minValue, maxValue, callback)
+    local title, options = normalizeTitle(titleOrOptions, "Range")
+    if type(titleOrOptions) ~= "table" then
+        options.defaultMin = defaultMin
+        options.defaultMax = defaultMax
+        options.min = minValue
+        options.max = maxValue
+        options.callback = callback
+    end
+    local ui = self.page.library
+    local minV = tonumber(options.min) or 0
+    local maxV = tonumber(options.max) or 100
+    if maxV <= minV then maxV = minV + 100 end
+    local step = tonumber(options.step) or 1
+    local curMin = math.clamp(tonumber(options.defaultMin) or minV, minV, maxV)
+    local curMax = math.clamp(tonumber(options.defaultMax) or maxV, curMin, maxV)
+
+    local root = create("ImageLabel", self.container, {
+        Name = "RangeSlider_" .. title,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, 48),
+        Image = VENYX_MODULE_IMAGE,
+        ImageColor3 = ui.Theme.DarkContrast,
+        ScaleType = Enum.ScaleType.Slice,
+        SliceCenter = VENYX_MODULE_SLICE,
+        ZIndex = 2,
+    })
+    ui:_bindTheme(root, "ImageColor3", "DarkContrast")
+    local label = makeText(root, title, 12, ui.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
+    label.Position = UDim2.new(0, 10, 0, 6)
+    label.Size = UDim2.new(1, -120, 0, 18)
+    label.TextTruncate = Enum.TextTruncate.AtEnd
+    label.ZIndex = 3
+    ui:_bindTheme(label, "TextColor3", "TextColor")
+
+    local valLabel = makeText(root, tostring(curMin) .. " – " .. tostring(curMax), 11, ui.Theme.ModernAccent, Enum.Font.GothamSemibold, Enum.TextXAlignment.Right)
+    valLabel.AnchorPoint = Vector2.new(1, 0)
+    valLabel.Position = UDim2.new(1, -10, 0, 6)
+    valLabel.Size = UDim2.new(0, 100, 0, 18)
+    valLabel.ZIndex = 3
+    ui:_bindTheme(valLabel, "TextColor3", "ModernAccent")
+
+    local track = create("ImageLabel", root, {
+        Name = "Track",
+        Position = UDim2.new(0, 12, 1, -16),
+        Size = UDim2.new(1, -24, 0, 6),
+        BackgroundTransparency = 1,
+        Image = VENYX_MODULE_IMAGE,
+        ImageColor3 = ui.Theme.LightContrast,
+        ScaleType = Enum.ScaleType.Slice,
+        SliceCenter = VENYX_MODULE_SLICE,
+        ZIndex = 3,
+    })
+    ui:_bindTheme(track, "ImageColor3", "LightContrast")
+
+    local fill = create("ImageLabel", track, {
+        Name = "ActiveRange",
+        BackgroundTransparency = 1,
+        Image = VENYX_MODULE_IMAGE,
+        ImageColor3 = ui.Theme.ModernAccent,
+        ScaleType = Enum.ScaleType.Slice,
+        SliceCenter = VENYX_MODULE_SLICE,
+        ZIndex = 4,
+    })
+    ui:_bindTheme(fill, "ImageColor3", "ModernAccent")
+
+    local function makeThumb(name)
+        local th = create("ImageButton", track, {
+            Name = name,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Size = UDim2.new(0, 12, 0, 12),
+            BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+            BorderSizePixel = 0,
+            AutoButtonColor = false,
+            Image = "",
+            ZIndex = 5,
+        })
+        create("UICorner", th, { CornerRadius = UDim.new(1, 0) })
+        return th
+    end
+    local minThumb = makeThumb("MinThumb")
+    local maxThumb = makeThumb("MaxThumb")
+
+    local handle = self:_makeHandle(title, root, "Range")
+    handle._callback = options.callback
+    handle._titleLabel = label
+
+    local function refresh()
+        local span = maxV - minV
+        local a0 = math.clamp((curMin - minV) / span, 0, 1)
+        local a1 = math.clamp((curMax - minV) / span, 0, 1)
+        minThumb.Position = UDim2.new(a0, 0, 0.5, 0)
+        maxThumb.Position = UDim2.new(a1, 0, 0.5, 0)
+        fill.Position = UDim2.new(a0, 0, 0, 0)
+        fill.Size = UDim2.new(math.max(0.01, a1 - a0), 0, 1, 0)
+        valLabel.Text = tostring(curMin) .. " – " .. tostring(curMax)
+    end
+    refresh()
+
+    function handle:Set(newMin, newMax, silent)
+        if type(newMin) == "table" then
+            silent = newMax
+            newMax = newMin.max or newMin[2]
+            newMin = newMin.min or newMin[1]
+        end
+        curMin = math.clamp(tonumber(newMin) or curMin, minV, maxV)
+        curMax = math.clamp(tonumber(newMax) or curMax, curMin, maxV)
+        refresh()
+        if not silent then safeCall(self._callback, curMin, curMax) end
+        return curMin, curMax
+    end
+    function handle:Get() return { min = curMin, max = curMax } end
+
+    local function bindThumbDrag(thumb, isMax)
+        handle:_track(thumb.InputBegan:Connect(function(inp)
+            if inp.UserInputType ~= Enum.UserInputType.MouseButton1 and inp.UserInputType ~= Enum.UserInputType.Touch then return end
+            local moveConn, endConn
+            local function updateX(px)
+                local w = math.max(1, track.AbsoluteSize.X)
+                local alpha = math.clamp((px - track.AbsolutePosition.X) / w, 0, 1)
+                local raw = minV + (maxV - minV) * alpha
+                local snapped = math.clamp(math.floor(raw / step + 0.5) * step, minV, maxV)
+                if isMax then
+                    curMax = math.max(curMin, snapped)
+                else
+                    curMin = math.min(curMax, snapped)
+                end
+                refresh()
+                safeCall(handle._callback, curMin, curMax)
+            end
+            updateX(inp.Position.X)
+            moveConn = ui:_connect(UserInputService.InputChanged, function(mInp)
+                if mInp.UserInputType == Enum.UserInputType.MouseMovement or mInp.UserInputType == Enum.UserInputType.Touch then
+                    updateX(mInp.Position.X)
+                end
+            end)
+            endConn = ui:_connect(UserInputService.InputEnded, function(eInp)
+                if eInp.UserInputType == Enum.UserInputType.MouseButton1 or eInp.UserInputType == Enum.UserInputType.Touch then
+                    if moveConn then ui:_disconnectTracked(moveConn); moveConn = nil end
+                    if endConn then ui:_disconnectTracked(endConn); endConn = nil end
+                end
+            end)
+        end))
+    end
+    bindThumbDrag(minThumb, false)
+    bindThumbDrag(maxThumb, true)
+    if options.flag then
+        ui._controls[options.flag] = handle
+    end
+    if options.info then handle:AddInfo(options.info) end
+    return handle
+end
+Section.AddRangeSlider = Section.addRangeSlider
+
+-- [OPT:UX] Segmented Pill Control (instant single-row mode switcher with animated accent pill)
+function Section:addSegmentedControl(titleOrOptions, items, defaultValue, callback)
+    local title, options = normalizeTitle(titleOrOptions, "Mode")
+    if type(titleOrOptions) ~= "table" then
+        options.items = items
+        options.default = defaultValue
+        options.callback = callback
+    end
+    local ui = self.page.library
+    local list = options.items or options.list or { "Low", "Mid", "High" }
+    local count = math.max(1, #list)
+    local selected = options.default ~= nil and options.default or list[1]
+
+    local root = create("ImageLabel", self.container, {
+        Name = "Segmented_" .. title,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, 50),
+        Image = VENYX_MODULE_IMAGE,
+        ImageColor3 = ui.Theme.DarkContrast,
+        ScaleType = Enum.ScaleType.Slice,
+        SliceCenter = VENYX_MODULE_SLICE,
+        ZIndex = 2,
+    })
+    ui:_bindTheme(root, "ImageColor3", "DarkContrast")
+    local label = makeText(root, title, 12, ui.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
+    label.Position = UDim2.new(0, 10, 0, 5)
+    label.Size = UDim2.new(1, -20, 0, 16)
+    label.ZIndex = 3
+    ui:_bindTheme(label, "TextColor3", "TextColor")
+
+    local bar = create("Frame", root, {
+        Name = "SegmentBar",
+        Position = UDim2.new(0, 8, 0, 24),
+        Size = UDim2.new(1, -16, 0, 20),
+        BackgroundColor3 = ui.Theme.LightContrast,
+        BorderSizePixel = 0,
+        ZIndex = 3,
+    })
+    create("UICorner", bar, { CornerRadius = UDim.new(0, 4) })
+    ui:_bindTheme(bar, "BackgroundColor3", "LightContrast")
+
+    local indicator = create("Frame", bar, {
+        Name = "ActivePill",
+        Size = UDim2.new(1 / count, -2, 1, -2),
+        Position = UDim2.new(0, 1, 0, 1),
+        BackgroundColor3 = ui.Theme.ModernAccent,
+        BorderSizePixel = 0,
+        ZIndex = 4,
+    })
+    create("UICorner", indicator, { CornerRadius = UDim.new(0, 3) })
+    ui:_bindTheme(indicator, "BackgroundColor3", "ModernAccent")
+
+    local handle = self:_makeHandle(title, root, "Segmented")
+    handle._callback = options.callback
+    handle._titleLabel = label
+
+    local buttons = {}
+    local function setSelected(val, silent)
+        local idx = 1
+        for i = 1, #list do
+            if list[i] == val then idx = i; break end
+        end
+        selected = list[idx]
+        tween(indicator, 0.18, { Position = UDim2.new((idx - 1) / count, 1, 0, 1) }, nil, nil, ui)
+        for i, btn in ipairs(buttons) do
+            btn.TextColor3 = (i == idx) and Color3.fromRGB(255, 255, 255) or ui.Theme.TextColor
+            btn.TextTransparency = (i == idx) and 0 or 0.35
+        end
+        if not silent then safeCall(handle._callback, selected) end
+    end
+
+    for i, opt in ipairs(list) do
+        local b = create("TextButton", bar, {
+            Name = "Opt_" .. tostring(opt),
+            Position = UDim2.new((i - 1) / count, 0, 0, 0),
+            Size = UDim2.new(1 / count, 0, 1, 0),
+            BackgroundTransparency = 1,
+            AutoButtonColor = false,
+            Font = Enum.Font.GothamSemibold,
+            Text = tostring(opt),
+            TextSize = 10,
+            TextColor3 = ui.Theme.TextColor,
+            ZIndex = 5,
+        })
+        buttons[i] = b
+        handle:_track(b.Activated:Connect(function()
+            setSelected(opt, false)
+        end))
+    end
+    setSelected(selected, true)
+
+    function handle:Set(v, silent) setSelected(v, silent); return selected end
+    function handle:Get() return selected end
+    if options.flag then ui._controls[options.flag] = handle end
+    if options.info then handle:AddInfo(options.info) end
+    return handle
+end
+Section.AddSegmentedControl = Section.addSegmentedControl
+
+-- [OPT:UX] Precision Numeric Stepper (– [value] +)
+function Section:addStepper(titleOrOptions, defaultValue, minValue, maxValue, stepValue, callback)
+    local title, options = normalizeTitle(titleOrOptions, "Stepper")
+    if type(titleOrOptions) ~= "table" then
+        options.default = defaultValue
+        options.min = minValue
+        options.max = maxValue
+        options.step = stepValue
+        options.callback = callback
+    end
+    local ui = self.page.library
+    local minV = tonumber(options.min) or 0
+    local maxV = tonumber(options.max) or 100
+    local step = tonumber(options.step) or 1
+    local val = math.clamp(tonumber(options.default) or minV, minV, maxV)
+
+    local root = create("ImageLabel", self.container, {
+        Name = "Stepper_" .. title,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, 30),
+        Image = VENYX_MODULE_IMAGE,
+        ImageColor3 = ui.Theme.DarkContrast,
+        ScaleType = Enum.ScaleType.Slice,
+        SliceCenter = VENYX_MODULE_SLICE,
+        ZIndex = 2,
+    })
+    ui:_bindTheme(root, "ImageColor3", "DarkContrast")
+    local label = makeText(root, title, 12, ui.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
+    label.Position = UDim2.new(0, 10, 0, 0)
+    label.Size = UDim2.new(1, -120, 1, 0)
+    label.TextTruncate = Enum.TextTruncate.AtEnd
+    label.ZIndex = 3
+    ui:_bindTheme(label, "TextColor3", "TextColor")
+
+    local box = create("Frame", root, {
+        Name = "StepperBox",
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -10, 0.5, 0),
+        Size = UDim2.new(0, 92, 0, 20),
+        BackgroundColor3 = ui.Theme.LightContrast,
+        BorderSizePixel = 0,
+        ZIndex = 3,
+    })
+    create("UICorner", box, { CornerRadius = UDim.new(0, 4) })
+    ui:_bindTheme(box, "BackgroundColor3", "LightContrast")
+
+    local minusBtn = create("TextButton", box, {
+        Size = UDim2.new(0, 22, 1, 0),
+        BackgroundTransparency = 1,
+        Font = Enum.Font.GothamBold,
+        Text = "–",
+        TextColor3 = ui.Theme.TextColor,
+        TextSize = 13,
+        ZIndex = 4,
+    })
+    local plusBtn = create("TextButton", box, {
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, 0, 0, 0),
+        Size = UDim2.new(0, 22, 1, 0),
+        BackgroundTransparency = 1,
+        Font = Enum.Font.GothamBold,
+        Text = "+",
+        TextColor3 = ui.Theme.TextColor,
+        TextSize = 13,
+        ZIndex = 4,
+    })
+    local valLbl = makeText(box, tostring(val), 11, ui.Theme.ModernAccent, Enum.Font.GothamSemibold, Enum.TextXAlignment.Center)
+    valLbl.Position = UDim2.new(0, 22, 0, 0)
+    valLbl.Size = UDim2.new(1, -44, 1, 0)
+    valLbl.ZIndex = 4
+    ui:_bindTheme(minusBtn, "TextColor3", "TextColor")
+    ui:_bindTheme(plusBtn, "TextColor3", "TextColor")
+    ui:_bindTheme(valLbl, "TextColor3", "ModernAccent")
+
+    local handle = self:_makeHandle(title, root, "Stepper")
+    handle._callback = options.callback
+    handle._titleLabel = label
+
+    local function setVal(nextV, silent)
+        val = math.clamp(math.floor((tonumber(nextV) or val) / step + 0.5) * step, minV, maxV)
+        valLbl.Text = tostring(val)
+        if not silent then safeCall(handle._callback, val) end
+        return val
+    end
+    handle:_track(minusBtn.Activated:Connect(function() setVal(val - step, false) end))
+    handle:_track(plusBtn.Activated:Connect(function() setVal(val + step, false) end))
+
+    function handle:Set(v, silent) return setVal(v, silent) end
+    function handle:Get() return val end
+    if options.flag then ui._controls[options.flag] = handle end
+    if options.info then handle:AddInfo(options.info) end
+    return handle
+end
+Section.AddStepper = Section.addStepper
+
+-- [OPT:UX] Unique 2D Vector XY Pad (drag crosshair dot for { X, Y } offset picking)
+function Section:addXYPad(titleOrOptions, defaultX, defaultY, callback)
+    local title, options = normalizeTitle(titleOrOptions, "XY Offset")
+    if type(titleOrOptions) ~= "table" then
+        options.defaultX = defaultX
+        options.defaultY = defaultY
+        options.callback = callback
+    end
+    local ui = self.page.library
+    local curX = math.clamp(tonumber(options.defaultX) or 0, -1, 1)
+    local curY = math.clamp(tonumber(options.defaultY) or 0, -1, 1)
+
+    local root = create("ImageLabel", self.container, {
+        Name = "XYPad_" .. title,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 0, 118),
+        Image = VENYX_MODULE_IMAGE,
+        ImageColor3 = ui.Theme.DarkContrast,
+        ScaleType = Enum.ScaleType.Slice,
+        SliceCenter = VENYX_MODULE_SLICE,
+        ZIndex = 2,
+    })
+    ui:_bindTheme(root, "ImageColor3", "DarkContrast")
+
+    local label = makeText(root, title, 12, ui.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
+    label.Position = UDim2.new(0, 10, 0, 5)
+    label.Size = UDim2.new(1, -110, 0, 16)
+    label.ZIndex = 3
+    ui:_bindTheme(label, "TextColor3", "TextColor")
+
+    local readLbl = makeText(root, string.format("%.2f, %.2f", curX, curY), 10, ui.Theme.ModernAccent, Enum.Font.GothamSemibold, Enum.TextXAlignment.Right)
+    readLbl.AnchorPoint = Vector2.new(1, 0)
+    readLbl.Position = UDim2.new(1, -10, 0, 5)
+    readLbl.Size = UDim2.new(0, 96, 0, 16)
+    readLbl.ZIndex = 3
+    ui:_bindTheme(readLbl, "TextColor3", "ModernAccent")
+
+    local pad = create("Frame", root, {
+        Name = "PadArea",
+        Position = UDim2.new(0, 10, 0, 26),
+        Size = UDim2.new(1, -20, 0, 82),
+        BackgroundColor3 = ui.Theme.LightContrast,
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+        ZIndex = 3,
+    })
+    create("UICorner", pad, { CornerRadius = UDim.new(0, 5) })
+    ui:_bindTheme(pad, "BackgroundColor3", "LightContrast")
+
+    -- Subtle center crosshair lines
+    create("Frame", pad, { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromScale(0.5, 0), Size = UDim2.new(0, 1, 1, 0), BackgroundColor3 = ui.Theme.TextColor, BackgroundTransparency = 0.85, BorderSizePixel = 0, ZIndex = 4 })
+    create("Frame", pad, { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromScale(0, 0.5), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = ui.Theme.TextColor, BackgroundTransparency = 0.85, BorderSizePixel = 0, ZIndex = 4 })
+
+    local dot = create("Frame", pad, {
+        Name = "Dot",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Size = UDim2.new(0, 10, 0, 10),
+        BackgroundColor3 = ui.Theme.ModernAccent,
+        BorderSizePixel = 0,
+        ZIndex = 5,
+    })
+    create("UICorner", dot, { CornerRadius = UDim.new(1, 0) })
+    ui:_bindTheme(dot, "BackgroundColor3", "ModernAccent")
+
+    local handle = self:_makeHandle(title, root, "XYPad")
+    handle._callback = options.callback
+    handle._titleLabel = label
+
+    local function refresh()
+        dot.Position = UDim2.fromScale((curX + 1) * 0.5, (curY + 1) * 0.5)
+        readLbl.Text = string.format("%.2f, %.2f", curX, curY)
+    end
+    refresh()
+
+    handle:_track(pad.InputBegan:Connect(function(inp)
+        if inp.UserInputType ~= Enum.UserInputType.MouseButton1 and inp.UserInputType ~= Enum.UserInputType.Touch then return end
+        local moveConn, endConn
+        local function applyPos(pos)
+            local ax = math.clamp((pos.X - pad.AbsolutePosition.X) / math.max(1, pad.AbsoluteSize.X), 0, 1)
+            local ay = math.clamp((pos.Y - pad.AbsolutePosition.Y) / math.max(1, pad.AbsoluteSize.Y), 0, 1)
+            curX = math.floor((ax * 2 - 1) * 100 + 0.5) / 100
+            curY = math.floor((ay * 2 - 1) * 100 + 0.5) / 100
+            refresh()
+            safeCall(handle._callback, curX, curY)
+        end
+        applyPos(inp.Position)
+        moveConn = ui:_connect(UserInputService.InputChanged, function(mInp)
+            if mInp.UserInputType == Enum.UserInputType.MouseMovement or mInp.UserInputType == Enum.UserInputType.Touch then
+                applyPos(mInp.Position)
+            end
+        end)
+        endConn = ui:_connect(UserInputService.InputEnded, function(eInp)
+            if eInp.UserInputType == Enum.UserInputType.MouseButton1 or eInp.UserInputType == Enum.UserInputType.Touch then
+                if moveConn then ui:_disconnectTracked(moveConn); moveConn = nil end
+                if endConn then ui:_disconnectTracked(endConn); endConn = nil end
+            end
+        end)
+    end))
+
+    function handle:Set(x, y, silent)
+        curX = math.clamp(tonumber(x) or curX, -1, 1)
+        curY = math.clamp(tonumber(y) or curY, -1, 1)
+        refresh()
+        if not silent then safeCall(self._callback, curX, curY) end
+        return curX, curY
+    end
+    function handle:Get() return { x = curX, y = curY } end
+    if options.flag then ui._controls[options.flag] = handle end
+    if options.info then handle:AddInfo(options.info) end
+    return handle
+end
+Section.AddXYPad = Section.addXYPad
 
 -- [OPT:SCALE][OPT:CPU] Coalesced & Sleep-Aware Resize.
 -- Adding 500 controls in a loop triggers ONE layout pass per frame instead of 500.
