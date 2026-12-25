@@ -93,8 +93,6 @@ local SEMANTIC = {
     Hairline = Color3.fromRGB(255, 255, 255),
 }
 
-local tween -- khai báo sớm cho bindSubtleHover
-
 local function applyHairlineStroke(target, transparency, color)
     local stroke = Instance.new("UIStroke")
     stroke.Color = color or SEMANTIC.Hairline
@@ -121,27 +119,18 @@ local function bindSubtleHover(ui, target, handle)
 end
 
 local DEFAULT_THEME = {
-    Background = Color3.fromRGB(8, 8, 8),
-    Glow = Color3.fromRGB(0, 0, 0),
-    Accent = Color3.fromRGB(0, 0, 0),
-    LightContrast = Color3.fromRGB(30, 30, 30),
-    DarkContrast = Color3.fromRGB(17, 17, 17),
-    TextColor = Color3.fromRGB(240, 240, 240),
+    Background = Color3.fromRGB(18, 21, 27),
+    Glow = Color3.fromRGB(4, 8, 16),
+    Accent = Color3.fromRGB(10, 12, 16),
+    LightContrast = Color3.fromRGB(26, 32, 42),
+    DarkContrast = Color3.fromRGB(14, 17, 23),
+    TextColor = Color3.fromRGB(238, 243, 252),
     ModernAccent = Color3.fromRGB(59, 130, 246),
 }
 
 -- [OPT:UX] Built-in Venyx theme presets (applied via O(K) _themeBuckets).
 local THEME_PRESETS = {
     default = DEFAULT_THEME,
-    obsidian = {
-        Background = Color3.fromRGB(18, 21, 27),
-        Glow = Color3.fromRGB(4, 8, 16),
-        Accent = Color3.fromRGB(10, 12, 16),
-        LightContrast = Color3.fromRGB(26, 32, 42),
-        DarkContrast = Color3.fromRGB(14, 17, 23),
-        TextColor = Color3.fromRGB(238, 243, 252),
-        ModernAccent = Color3.fromRGB(59, 130, 246),
-    },
     classic = {
         Background = Color3.fromRGB(24, 24, 24),
         Glow = Color3.fromRGB(0, 0, 0),
@@ -717,7 +706,7 @@ local function resolveTweenOwner(object, explicitUi)
     return nil
 end
 
-function tween(object, duration, properties, style, direction, explicitUi)
+local function tween(object, duration, properties, style, direction, explicitUi)
     if not object or not object.Parent then
         return nil
     end
@@ -1594,11 +1583,6 @@ function UI:setTheme(themeKey, color)
     end
 
     self.Theme[themeKey] = color
-    if themeKey == "ModernAccent" or themeKey == "TextColor" then
-        for _, handle in pairs(self._controls) do
-            if handle._repaint then handle:_repaint() end
-        end
-    end
     -- [OPT:SCALE] If UI is hidden & AutoSleep is on, defer theme repaint until UI reopens.
     if self._collapsed and self._autoSleep then
         self._dirtyThemeKeys[themeKey] = true
@@ -1890,7 +1874,7 @@ function UI:addPage(titleOrOptions, icon)
             for flag, value in pairs(ui._pendingConfig) do
                 local ctrl = ui._controls[flag]
                 if ctrl and ctrl.Set then
-                    pcall(ctrl.Set, ctrl, value, true)
+                    pcall(ctrl.Set, value)
                     ui._pendingConfig[flag] = nil
                 end
             end
@@ -1986,11 +1970,11 @@ function UI:addPage(titleOrOptions, icon)
         Size = UDim2.new(1, -142, 1, -66),
         CanvasSize = UDim2.new(0, 0, 0, 0),
         ScrollBarThickness = 3,
-        ScrollBarImageColor3 = self.Theme.LightContrast,
+        ScrollBarImageColor3 = self.Theme.DarkContrast,
         Visible = false,
         ZIndex = 2,
     })
-    self:_bindTheme(content, "ScrollBarImageColor3", "LightContrast")
+    self:_bindTheme(content, "ScrollBarImageColor3", "DarkContrast")
     local list = create("UIListLayout", content, {
         SortOrder = Enum.SortOrder.LayoutOrder,
         Padding = UDim.new(0, 10),
@@ -3199,9 +3183,6 @@ function Section:addToggle(titleOrOptions, defaultValue, callback)
     local handle = self:_makeHandle(title, row, "Boolean", options)
     handle._callback = callback
     handle._defaultValue = value
-    function handle:_repaint()
-        knob.ImageColor3 = value and ui.Theme.ModernAccent or ui.Theme.TextColor
-    end
     local renderToken = 0
 
     local function render(nextValue)
@@ -4064,7 +4045,7 @@ function Section:addSlider(titleOrOptions, defaultValue, minValue, maxValue, cal
         SliceCenter = CLASSIC_SLICE,
         ZIndex = 4,
     })
-    ui:_bindTheme(fill, "ImageColor3", "ModernAccent")
+    ui:_bindTheme(fill, "ImageColor3", "TextColor")
     local circle = create("ImageLabel", fill, {
         Name = "Circle",
         AnchorPoint = Vector2.new(0.5, 0.5),
@@ -4303,9 +4284,8 @@ function Section:_addDropdown(titleOrOptions, list, defaultValue, callback, mult
     local generation = 0
     local optionConnections = {}
     local visibleOptionCount = 0
-    local handle = self:_makeHandle(title, row, multiple and "Table" or "String", type(titleOrOptions) == "table" and titleOrOptions or nil)
+    local handle = self:_makeHandle(title, row, multiple and "Table" or "String", options)
     handle._callback = onChanged
-    handle._defaultValue = default
 
     local function selectedArray()
         local result = {}
@@ -4800,7 +4780,7 @@ function Section:addProgressBar(titleOrOptions, initialValue, callback)
     ui:_bindTheme(label, "TextColor3", "TextColor")
     ui:_bindTheme(valueLabel, "TextColor3", "TextColor")
     ui:_bindTheme(track, "ImageColor3", "LightContrast")
-    ui:_bindTheme(fill, "ImageColor3", "ModernAccent")
+    ui:_bindTheme(fill, "ImageColor3", "TextColor")
     local handle = self:_makeHandle(title, row, "Number", options)
     handle._callback = callback
     handle._defaultValue = value
@@ -4888,7 +4868,7 @@ function Section:addRangeSlider(titleOrOptions, defaultMin, defaultMax, minValue
         SliceCenter = VENYX_MODULE_SLICE,
         ZIndex = 4,
     })
-    ui:_bindTheme(fill, "ImageColor3", "ModernAccent")
+    ui:_bindTheme(fill, "ImageColor3", "TextColor")
 
     local function makeThumb(name)
         local th = create("ImageButton", track, {
@@ -5025,7 +5005,7 @@ function Section:addSegmentedControl(titleOrOptions, items, defaultValue, callba
         Name = "ActivePill",
         Size = UDim2.new(1 / count, -2, 1, -2),
         Position = UDim2.new(0, 1, 0, 1),
-        BackgroundColor3 = Color3.fromRGB(52, 52, 52),
+        BackgroundColor3 = Color3.fromRGB(58, 62, 72),
         BorderSizePixel = 0,
         ZIndex = 4,
     })
@@ -5754,7 +5734,7 @@ function Section:addBadge(titleOrOptions, badgeText, statusOrColor, actionCallba
     pillLbl.ZIndex = 5
 
     local function fitPill()
-        local w = math.clamp(measureTextBounds(curText, 10, Enum.Font.GothamSemibold).X + 28, 54, 140)
+        local w = math.clamp(getTextWidth(curText, 10, Enum.Font.GothamSemibold) + 28, 54, 140)
         pill.Size = UDim2.new(0, w, 0, 18)
     end
     fitPill()
@@ -6386,7 +6366,7 @@ function UI:toggle(visible)
             if self.focusedPage._dirtyResize then self.focusedPage:_flushResize() end
         end
         tween(self._main, 0.2, {
-            Size = self._collapsedSize or UDim2.new(0, 511, 0, 428),
+            Size = UDim2.new(0, 511, 0, 428),
             Position = self._collapsedPosition or self._expandedPosition,
         })
         task.wait(0.2)
@@ -6394,13 +6374,12 @@ function UI:toggle(visible)
         self._collapsedPosition = nil
     else
         self._collapsedPosition = self._main.Position
-        self._collapsedSize = self._main.Size
         self._main.ClipsDescendants = true
         tween(self._topbar, 0.2, { Size = UDim2.new(1, 0, 1, 0) })
         task.wait(0.2)
         tween(self._main, 0.2, {
-            Size = UDim2.new(0, self._collapsedSize.X.Offset, 0, 0),
-            Position = self._collapsedPosition + UDim2.new(0, 0, 0, self._collapsedSize.Y.Offset),
+            Size = UDim2.new(0, 511, 0, 0),
+            Position = self._collapsedPosition + UDim2.new(0, 0, 0, 428),
         })
         task.wait(0.2)
         self._collapsed = true
@@ -7314,11 +7293,11 @@ function UI:OpenSettings()
             Size = UDim2.new(1, -142, 1, -66),
             CanvasSize = UDim2.new(0, 0, 0, 0),
             ScrollBarThickness = 3,
-            ScrollBarImageColor3 = self.Theme.LightContrast,
+            ScrollBarImageColor3 = self.Theme.DarkContrast,
             Visible = false,
             ZIndex = 6,
         })
-        self:_bindTheme(content, "ScrollBarImageColor3", "LightContrast")
+        self:_bindTheme(content, "ScrollBarImageColor3", "DarkContrast")
         local list = create("UIListLayout", content, {
             SortOrder = Enum.SortOrder.LayoutOrder,
             Padding = UDim.new(0, 10),
@@ -7368,7 +7347,7 @@ function UI:OpenSettings()
         end)
 
         local themeSec = overlayPage:addSection({ title = "Theme & Display", collapsible = true })
-        themeSec:addDropdown("Theme Preset", { "default", "obsidian", "classic", "cobalt", "ember", "amethyst", "frost", "rose" }, "default", function(name)
+        themeSec:addDropdown("Theme Preset", { "default", "cobalt", "ember", "amethyst", "frost", "rose" }, "default", function(name)
             self:ChangeTheme(name)
         end)
         themeSec:addButton("Minimise / Restore TopBar", function() self:ToggleMinimise() end)
@@ -8154,7 +8133,6 @@ function Venyx.new(options)
     local resolvedMode = perfLower == "ultra" and "Ultra" or ((perfLower == "performance" or perfLower == "perf") and "Performance" or "Normal")
     local self = setmetatable({
         Version = Venyx.Version,
-        _title = title,
         Theme = table.clone(DEFAULT_THEME),
         pages = {},
         focusedPage = nil,
@@ -8341,8 +8319,7 @@ function Venyx.new(options)
         BorderSizePixel = 0,
         Position = UDim2.new(0, 0, 0, 36),
         Size = UDim2.new(1, 0, 1, -46),
-        CanvasSize = UDim2.new(0, 0, 0, 0),
-        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        CanvasSize = UDim2.new(0, 0, 0, 314),
         ScrollBarThickness = 0,
         ZIndex = 4,
     })
@@ -8753,7 +8730,6 @@ function UI:ShowLoadingScreen(options)
     statusLbl.TextTransparency = 1
     statusLbl.ZIndex = 92
 
-    local uiSelf = self
     -- Smooth fade & scale in
     tween(backdrop, 0.25, { BackgroundTransparency = 0.5 }, nil, nil, self)
     tween(card, 0.28, { BackgroundTransparency = 0.04 }, nil, nil, self)
@@ -8765,6 +8741,7 @@ function UI:ShowLoadingScreen(options)
     tween(statusLbl, 0.28, { TextTransparency = 0.2 }, nil, nil, uiSelf)
     tween(pctLbl, 0.28, { TextTransparency = 0.2 }, nil, nil, uiSelf)
 
+    local uiSelf = self
     local closed = false
     local loaderHandle = {}
 
