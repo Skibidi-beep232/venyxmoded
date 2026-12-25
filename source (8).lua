@@ -119,11 +119,11 @@ local function bindSubtleHover(ui, target, handle)
 end
 
 local DEFAULT_THEME = {
-    Background = Color3.fromRGB(18, 21, 27),
-    Glow = Color3.fromRGB(4, 8, 16),
-    Accent = Color3.fromRGB(10, 12, 16),
-    LightContrast = Color3.fromRGB(26, 32, 42),
-    DarkContrast = Color3.fromRGB(14, 17, 23),
+    Background = Color3.fromRGB(12, 14, 18),
+    Glow = Color3.fromRGB(2, 4, 10),
+    Accent = Color3.fromRGB(7, 8, 11),
+    LightContrast = Color3.fromRGB(19, 23, 30),
+    DarkContrast = Color3.fromRGB(9, 11, 15),
     TextColor = Color3.fromRGB(238, 243, 252),
     ModernAccent = Color3.fromRGB(59, 130, 246),
 }
@@ -190,12 +190,7 @@ local THEME_PRESETS = {
 -- [OPT:UX][OPT:FASTBOOT] Extensible icon registry with optional Lucide Icons (spritesheet ImageRect) support.
 local LUCIDE_PROVIDER = nil
 local LUCIDE_DEFAULT_SIZE = 48
-local NAMED_ICONS = {
-    home = nil, -- Avoid solid white 9-slice panel; pass a real icon ID or load Lucide
-    settings = "rbxassetid://5012544693",
-    combat = "rbxassetid://5012544693",
-    info = "rbxassetid://5012544693",
-}
+local NAMED_ICONS = { home = nil, settings = nil, combat = nil, info = nil }
 
 local function setLucideProvider(moduleOrFn, defaultSize)
     if type(moduleOrFn) == "table" and type(moduleOrFn.GetAsset) == "function" then
@@ -205,28 +200,20 @@ local function setLucideProvider(moduleOrFn, defaultSize)
     else
         LUCIDE_PROVIDER = nil
     end
-    if tonumber(defaultSize) then
-        LUCIDE_DEFAULT_SIZE = tonumber(defaultSize)
-    end
+    if tonumber(defaultSize) then LUCIDE_DEFAULT_SIZE = tonumber(defaultSize) end
     return LUCIDE_PROVIDER ~= nil
 end
 
 local function loadLucideFromUrl(url, defaultSize)
-    if type(url) ~= "string" or url == "" then
-        return false, "Invalid Lucide URL"
-    end
+    if type(url) ~= "string" or url == "" then return false, "Invalid Lucide URL" end
     local okHttp, body = pcall(function() return game:HttpGet(url) end)
     if not okHttp or type(body) ~= "string" or #body == 0 then
         return false, "Failed to download Lucide module"
     end
     local fn, compileErr = loadstring(body)
-    if type(fn) ~= "function" then
-        return false, "Lucide compile error: " .. tostring(compileErr)
-    end
+    if type(fn) ~= "function" then return false, "Lucide compile error: " .. tostring(compileErr) end
     local okRun, mod = pcall(fn)
-    if not okRun then
-        return false, "Lucide runtime error: " .. tostring(mod)
-    end
+    if not okRun then return false, "Lucide runtime error: " .. tostring(mod) end
     local okSet = setLucideProvider(mod, defaultSize)
     return okSet, okSet and mod or "Lucide module missing GetAsset()"
 end
@@ -271,9 +258,7 @@ local VALID_THEME_KEYS = {
 local _lastWarnTime = 0
 local _suppressedWarns = 0
 local function safeFire(callback, ...)
-    if type(callback) ~= "function" then
-        return
-    end
+    if type(callback) ~= "function" then return end
     local ok, err = pcall(callback, ...)
     if not ok then
         local now = os.clock()
@@ -294,9 +279,7 @@ local function disconnectMany(list)
     for i = 1, #list do
         local conn = list[i]
         list[i] = nil
-        if conn and type(conn.Disconnect) == "function" then
-            pcall(conn.Disconnect, conn)
-        end
+        if conn and type(conn.Disconnect) == "function" then pcall(conn.Disconnect, conn) end
     end
 end
 
@@ -305,9 +288,7 @@ local function destroySubtrees(list)
     for i = 1, #list do
         local obj = list[i]
         list[i] = nil
-        if obj and typeof(obj) == "Instance" and obj.Parent then
-            pcall(obj.Destroy, obj)
-        end
+        if obj and typeof(obj) == "Instance" and obj.Parent then pcall(obj.Destroy, obj) end
     end
 end
 
@@ -336,9 +317,7 @@ local function createObjectPool(factory, resetFn, maxSize)
             for i = #pool, 1, -1 do
                 local obj = pool[i]
                 pool[i] = nil
-                if typeof(obj) == "Instance" then
-                    pcall(obj.Destroy, obj)
-                end
+                if typeof(obj) == "Instance" then pcall(obj.Destroy, obj) end
             end
         end,
         size = function() return #pool end,
@@ -358,9 +337,7 @@ local function measureTextBounds(text, fontSize, fontEnum, maxWidth)
     local mw = tonumber(maxWidth) or 10000
     local key = tostring(fn.Name) .. "|" .. tostring(sz) .. "|" .. tostring(mw) .. "|" .. s
     local cached = TEXT_METRICS_CACHE[key]
-    if cached then
-        return cached
-    end
+    if cached then return cached end
     local ok, size = pcall(function()
         return TextService:GetTextSize(s, sz, fn, Vector2.new(mw, 10000))
     end)
@@ -413,16 +390,12 @@ end
 local function ensureAssetFolder()
     if type(isfolder) == "function" and type(makefolder) == "function" then
         local ok, exists = pcall(isfolder, ASSET_CACHE_FOLDER)
-        if ok and not exists then
-            pcall(makefolder, ASSET_CACHE_FOLDER)
-        end
+        if ok and not exists then pcall(makefolder, ASSET_CACHE_FOLDER) end
     end
 end
 
 local function resolveAssetAsync(cacheKey, urlOrId, targetInstance, propertyName, onSettled)
-    if targetInstance and propertyName then
-        ASSET_PENDING_ICONS[targetInstance] = cacheKey
-    end
+    if targetInstance and propertyName then ASSET_PENDING_ICONS[targetInstance] = cacheKey end
     local cached = ASSET_CONTENT_CACHE[cacheKey]
     if cached then
         ASSET_CACHE_HITS += 1
@@ -534,9 +507,7 @@ end
 local LAZY_MODULE_CACHE = {}
 local function loadModuleLazy(url, timeoutSeconds)
     if type(url) ~= "string" or url == "" then return nil, "Invalid URL" end
-    if LAZY_MODULE_CACHE[url] ~= nil then
-        return LAZY_MODULE_CACHE[url]
-    end
+    if LAZY_MODULE_CACHE[url] ~= nil then return LAZY_MODULE_CACHE[url] end
     local limit = tonumber(timeoutSeconds) or 5
     local done, okRes, val = false, false, nil
     task.spawn(function()
@@ -570,11 +541,8 @@ Venyx.resolveIcon = resolveNamedIcon
 Venyx.setLucide = setLucideProvider
 Venyx.loadLucide = loadLucideFromUrl
 
-
 local function safeCall(callback, ...)
-    if type(callback) ~= "function" then
-        return true
-    end
+    if type(callback) ~= "function" then return true end
     local result = table.pack(pcall(callback, ...))
     if not result[1] then
         warn("[Venyx Modded] Callback error: " .. tostring(result[2]))
@@ -588,9 +556,7 @@ local function create(className, parent, properties)
     for property, value in pairs(properties or {}) do
         object[property] = value
     end
-    if parent then
-        object.Parent = parent
-    end
+    if parent then object.Parent = parent end
     return object
 end
 
@@ -610,17 +576,11 @@ local function collectGuiParents(explicitParent)
     add(explicitParent)
 
     local okHidden, hiddenParent = pcall(function()
-        if type(gethui) == "function" then
-            return gethui()
-        end
-        if type(get_hidden_gui) == "function" then
-            return get_hidden_gui()
-        end
+        if type(gethui) == "function" then return gethui() end
+        if type(get_hidden_gui) == "function" then return get_hidden_gui() end
         return nil
     end)
-    if okHidden then
-        add(hiddenParent)
-    end
+    if okHidden then add(hiddenParent) end
 
     local okCore, coreGui = pcall(function()
         return game:GetService("CoreGui")
@@ -661,9 +621,7 @@ local function createScreenGui(parentOverride, properties)
         local ok, err = pcall(function()
             gui.Parent = parent
         end)
-        if ok then
-            return gui
-        end
+        if ok then return gui end
         table.insert(failures, tostring(err))
     end
 
@@ -688,9 +646,7 @@ end
 
 -- [OPT:FASTBOOT][OPT:MEMORY][OPT:GPU] Per-UI tween tracking & reduced-motion (no shared globals!).
 local function registerTweenOwner(object, ui)
-    if object and ui then
-        INSTANCE_UI_MAP[object] = ui
-    end
+    if object and ui then INSTANCE_UI_MAP[object] = ui end
 end
 
 local function resolveTweenOwner(object, explicitUi)
@@ -707,16 +663,12 @@ local function resolveTweenOwner(object, explicitUi)
 end
 
 local function tween(object, duration, properties, style, direction, explicitUi)
-    if not object or not object.Parent then
-        return nil
-    end
+    if not object or not object.Parent then return nil end
     local owner = resolveTweenOwner(object, explicitUi)
     local reduced = owner and owner._reducedMotion == true or false
     local perfMode = owner and owner._performanceMode or "Normal"
     local effDuration = duration
-    if perfMode == "Performance" and effDuration and effDuration > 0 then
-        effDuration = effDuration * 0.5
-    end
+    if perfMode == "Performance" and effDuration and effDuration > 0 then effDuration = effDuration * 0.5 end
     if reduced or (effDuration and effDuration <= 0) then
         for property, value in pairs(properties) do
             pcall(function()
@@ -726,9 +678,7 @@ local function tween(object, duration, properties, style, direction, explicitUi)
         return nil
     end
     local animation = TweenService:Create(object, getTweenInfo(effDuration, style, direction), properties)
-    if owner and owner._tweens then
-        owner._tweens[animation] = true
-    end
+    if owner and owner._tweens then owner._tweens[animation] = true end
     animation:Play()
     return animation
 end
@@ -758,9 +708,7 @@ end
 -- [OPT:GC] Reusable pop overlay instead of Instance:Clone() + ClearAllChildren() + Destroy()
 -- Eliminates GC spikes and layout churn on every button click.
 local function venyxPop(object, shrink)
-    if not object or not object.Parent then
-        return
-    end
+    if not object or not object.Parent then return end
 
     local offset = shrink or 10
     local pop = object:FindFirstChild("VenyxPop")
@@ -789,19 +737,13 @@ local function venyxPop(object, shrink)
     tween(pop, 0.2, { Size = targetSize })
 
     task.delay(0.2, function()
-        if object and object.Parent then
-            object.ImageTransparency = 0
-        end
-        if pop and pop.Parent then
-            pop.Visible = false
-        end
+        if object and object.Parent then object.ImageTransparency = 0 end
+        if pop and pop.Parent then pop.Visible = false end
     end)
 end
 
 local function normalizeTitle(value, fallback)
-    if type(value) == "table" then
-        return tostring(value.title or fallback or "Untitled"), value
-    end
+    if type(value) == "table" then return tostring(value.title or fallback or "Untitled"), value end
     return tostring(value or fallback or "Untitled"), {}
 end
 
@@ -816,9 +758,7 @@ local function formatSliderValue(value, precision)
     local digits = math.floor(math.clamp(tonumber(precision) or 0, 0, 6))
     local formatString = "%" .. "." .. tostring(digits) .. "f"
     local ok, formatted = pcall(string.format, formatString, number)
-    if ok then
-        return formatted
-    end
+    if ok then return formatted end
     return tostring(number)
 end
 
@@ -826,24 +766,16 @@ end
 -- Numbers and numeric strings are accepted; arbitrary web URLs are not.
 local function normalizeImageAsset(value)
     if type(value) == "number" then
-        if value > 0 then
-            return "rbxassetid://" .. tostring(math.floor(value))
-        end
+        if value > 0 then return "rbxassetid://" .. tostring(math.floor(value)) end
         return nil
     end
-    if type(value) ~= "string" then
-        return nil
-    end
+    if type(value) ~= "string" then return nil end
     value = value:match("^%s*(.-)%s*$") or ""
-    if value == "" then
-        return nil
-    end
+    if value == "" then return nil end
     if value:match("^rbxassetid://") or value:match("^rbxthumb://") or value:match("^rbxasset://") then
         return value
     end
-    if value:match("^%d+$") then
-        return "rbxassetid://" .. value
-    end
+    if value:match("^%d+$") then return "rbxassetid://" .. value end
     return nil
 end
 
@@ -856,9 +788,7 @@ local function resolveIconAsset(value, sizeOverride)
     if value == nil then return nil end
     if type(value) == "string" then
         local resolved = resolveNamedIcon(value)
-        if resolved ~= value then
-            return resolveIconAsset(resolved, sizeOverride)
-        end
+        if resolved ~= value then return resolveIconAsset(resolved, sizeOverride) end
         local lucideName = value:match("^lucide:([%w_%-]+)$")
         if lucideName and LUCIDE_PROVIDER then
             local ok, asset = pcall(LUCIDE_PROVIDER.GetAsset, LUCIDE_PROVIDER, lucideName, sizeOverride or LUCIDE_DEFAULT_SIZE)
@@ -874,9 +804,7 @@ local function resolveIconAsset(value, sizeOverride)
             end
         end
         local direct = normalizeImageAsset(value)
-        if direct then
-            return { Image = direct }
-        end
+        if direct then return { Image = direct } end
         return nil
     elseif type(value) == "number" then
         local direct = normalizeImageAsset(value)
@@ -933,9 +861,7 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
     local clean = tostring(title or "Control"):gsub("[^%w_%-]", "_")
     local hasExplicit = type(explicitFlag) == "string" and explicitFlag ~= ""
     local key = hasExplicit and explicitFlag or (clean .. "_" .. tostring(ui._controlIndex))
-    if ui._controls[key] and not hasExplicit then
-        key = key .. "_" .. tostring(ui._controlIndex)
-    end
+    if ui._controls[key] and not hasExplicit then key = key .. "_" .. tostring(ui._controlIndex) end
     local handle = {
         Instance = root,
         Options = {},
@@ -949,9 +875,7 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
     handle.Options.title = tostring(title or "Control")
     handle._pinned = false
     handle._baseLayoutOrder = #section._handles + 1
-    if root and root:IsA("GuiObject") then
-        root.LayoutOrder = handle._baseLayoutOrder
-    end
+    if root and root:IsA("GuiObject") then root.LayoutOrder = handle._baseLayoutOrder end
     table.insert(section._handles, handle)
 
     function handle:IsPinned()
@@ -986,9 +910,7 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
                 if marker then marker.Visible = false end
             end
         end
-        if self._section and self._section.Resize then
-            self._section:Resize()
-        end
+        if self._section and self._section.Resize then self._section:Resize() end
         return self
     end
 
@@ -1024,9 +946,7 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
     end
 
     function handle:Destroy()
-        if self._destroyed then
-            return
-        end
+        if self._destroyed then return end
         self._destroyed = true
         self:_disconnect()
         ui._controls[self.ConfigKey] = nil
@@ -1042,9 +962,7 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
                 break
             end
         end
-        if self.Instance and self.Instance.Parent then
-            self.Instance:Destroy()
-        end
+        if self.Instance and self.Instance.Parent then self.Instance:Destroy() end
         task.defer(function() if self._section and not self._section._destroyed then self._section:Resize() end end)
     end
 
@@ -1054,9 +972,7 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
         if not list then return end
         for idx = 1, #list do
             local h = list[idx]
-            if h and h.Instance then
-                h.Instance.LayoutOrder = idx
-            end
+            if h and h.Instance then h.Instance.LayoutOrder = idx end
         end
     end
 
@@ -1098,7 +1014,6 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
         end
         return self
     end
-
 
     -- [OPT:UX][OPT:SCALE] Expandable inline Gear sub-settings attached to ANY control row
     -- (e.g., toggle:AddGear(function(sub) sub:addToggle(...); sub:addDropdown(...) end)).
@@ -1183,9 +1098,7 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
             local popW = 216
             local popH = math.max(40, popover.AbsoluteSize.Y)
             local targetX = absPos.X + absSize.X + 8
-            if targetX + popW > vp.X - 10 then
-                targetX = math.max(10, absPos.X - popW - 8)
-            end
+            if targetX + popW > vp.X - 10 then targetX = math.max(10, absPos.X - popW - 8) end
             local targetY = math.clamp(absPos.Y - 6, 10, math.max(10, vp.Y - popH - 10))
             popover.Position = UDim2.new(0, targetX, 0, targetY)
         end
@@ -1195,9 +1108,7 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
                 closePopover()
                 return
             end
-            if ui._activeGearClose and ui._activeGearClose ~= closePopover then
-                pcall(ui._activeGearClose)
-            end
+            if ui._activeGearClose and ui._activeGearClose ~= closePopover then pcall(ui._activeGearClose) end
             subOpen = true
             ui._activeGearClose = closePopover
             animToken += 1
@@ -1263,9 +1174,7 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
                     local gPos, gSize = gearBtn.AbsolutePosition, gearBtn.AbsoluteSize
                     local inPop = mp.X >= pPos.X and mp.X <= pPos.X + pSize.X and mp.Y >= pPos.Y and mp.Y <= pPos.Y + pSize.Y
                     local inGear = mp.X >= gPos.X and mp.X <= gPos.X + gSize.X and mp.Y >= gPos.Y and mp.Y <= gPos.Y + gSize.Y
-                    if not inPop and not inGear then
-                        closePopover()
-                    end
+                    if not inPop and not inGear then closePopover() end
                 end
             end)
         end))
@@ -1378,26 +1287,20 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
             tipOpen = false
             tok += 1
             local myTok = tok
-            if ui._activeTooltip == hideTip then
-                ui._activeTooltip = nil
-            end
+            if ui._activeTooltip == hideTip then ui._activeTooltip = nil end
             if tip and tip.Parent then
                 tween(tip, 0.12, { BackgroundTransparency = 1 }, nil, nil, ui)
                 if tipLbl then tween(tipLbl, 0.1, { TextTransparency = 1 }, nil, nil, ui) end
                 if tipStroke then tween(tipStroke, 0.1, { Transparency = 1 }, nil, nil, ui) end
                 task.delay(0.13, function()
-                    if myTok == tok and not tipOpen and tip and tip.Parent then
-                        tip.Visible = false
-                    end
+                    if myTok == tok and not tipOpen and tip and tip.Parent then tip.Visible = false end
                 end)
             end
         end
 
         local function showTip()
             if tipOpen or ui._destroyed then return end
-            if ui._activeTooltip and ui._activeTooltip ~= hideTip then
-                pcall(ui._activeTooltip)
-            end
+            if ui._activeTooltip and ui._activeTooltip ~= hideTip then pcall(ui._activeTooltip) end
             ui._activeTooltip = hideTip
             tipOpen = true
             tok += 1
@@ -1492,17 +1395,13 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
 
     function handle:Update(options)
         options = options or {}
-        if options.title and self._setTitle then
-            self:_setTitle(options.title)
-        end
+        if options.title and self._setTitle then self:_setTitle(options.title) end
         if options.value ~= nil and self.Set then
             self:Set(options.value)
         elseif options.default ~= nil and self.Set then
             self:Set(options.default)
         end
-        if options.callback ~= nil then
-            self._callback = options.callback
-        end
+        if options.callback ~= nil then self._callback = options.callback end
         return self
     end
 
@@ -1520,14 +1419,10 @@ end
 -- Updating one theme color touches ONLY instances bound to that key (O(K) instead of O(N)).
 -- Also maintains _themeObjects count via weak keys for GetPerfStats().
 function UI:_bindTheme(object, property, themeKey)
-    if not object or not themeKey then
-        return
-    end
+    if not object or not themeKey then return end
     INSTANCE_UI_MAP[object] = self
     local color = self.Theme[themeKey]
-    if color then
-        object[property] = color
-    end
+    if color then object[property] = color end
     local bindings = self._themeObjects[object]
     if not bindings then
         bindings = {}
@@ -1536,9 +1431,7 @@ function UI:_bindTheme(object, property, themeKey)
     local prevKey = bindings[property]
     if prevKey and prevKey ~= themeKey then
         local prevBucket = self._themeBuckets[prevKey]
-        if prevBucket and prevBucket[object] == property then
-            prevBucket[object] = nil
-        end
+        if prevBucket and prevBucket[object] == property then prevBucket[object] = nil end
     end
     bindings[property] = themeKey
 
@@ -1601,16 +1494,12 @@ end
 -- Optional asset slots for a restrained modern layer over the Classic Venyx UI.
 -- GridTexture must be uploaded to Roblox first and passed as an asset ID.
 function UI:_refreshGridTexture()
-    if self._gridTexture and self._gridTexture.Parent then
-        self._gridTexture:Destroy()
-    end
+    if self._gridTexture and self._gridTexture.Parent then self._gridTexture:Destroy() end
     self._gridTexture = nil
 
     local settings = self._assetSettings or {}
     local image = normalizeImageAsset(settings.GridTexture)
-    if not image or not self._navRoot or not self._navRoot.Parent then
-        return false
-    end
+    if not image or not self._navRoot or not self._navRoot.Parent then return false end
 
     local transparency = math.clamp(tonumber(settings.GridTransparency) or 0.945, 0.80, 0.99)
     local tileSize = math.clamp(math.floor(tonumber(settings.GridTileSize) or 32), 12, 128)
@@ -1633,9 +1522,7 @@ function UI:_refreshGridTexture()
 end
 
 function UI:_refreshHeaderDecoration()
-    if self._headerDecoration and self._headerDecoration.Parent then
-        self._headerDecoration:Destroy()
-    end
+    if self._headerDecoration and self._headerDecoration.Parent then self._headerDecoration:Destroy() end
     self._headerDecoration = nil
 
     local settings = self._assetSettings or {}
@@ -1667,9 +1554,7 @@ function UI:_refreshHeaderDecoration()
     self:_bindTheme(decoration, "ImageColor3", "ModernAccent")
     self._headerDecoration = decoration
 
-    if self._titleLabel and self._titleLabel.Parent then
-        self._titleLabel.Size = UDim2.new(1, -128, 1, 0)
-    end
+    if self._titleLabel and self._titleLabel.Parent then self._titleLabel.Size = UDim2.new(1, -128, 1, 0) end
     return true
 end
 
@@ -1683,9 +1568,7 @@ function UI:_setButtonIcon(handle, value)
     local label = handle._titleLabel or button:FindFirstChild("Title")
 
     if not iconSpec then
-        if handle._iconImage and handle._iconImage.Parent then
-            handle._iconImage:Destroy()
-        end
+        if handle._iconImage and handle._iconImage.Parent then handle._iconImage:Destroy() end
         handle._iconImage = nil
         if label and label:IsA("TextLabel") then
             label.Position = UDim2.new(0, 0, 0, 0)
@@ -1722,14 +1605,11 @@ function UI:_setButtonIcon(handle, value)
 end
 
 function UI:_setPageIcon(page, value)
-    if not page or not page.button or not page.button.Parent then
-        return false
-    end
+    return false -- Icons disabled for text-only UI
+    if not page or not page.button or not page.button.Parent then return false end
     local iconSpec = resolveIconAsset(value)
     if not iconSpec then
-        if page.iconImage and page.iconImage.Parent then
-            page.iconImage:Destroy()
-        end
+        if page.iconImage and page.iconImage.Parent then page.iconImage:Destroy() end
         page.iconImage = nil
         return true
     end
@@ -1751,27 +1631,19 @@ function UI:_setPageIcon(page, value)
         applyIconProps(page.iconImage, iconSpec)
         self:_bindTheme(page.iconImage, "ImageColor3", "TextColor")
     end
-    if self.focusedPage == page then
-        page.iconImage.ImageTransparency = 0
-    end
+    if self.focusedPage == page then page.iconImage.ImageTransparency = 0 end
     return true
 end
 
 function UI:setAssets(options)
-    if type(options) ~= "table" then
-        return false
-    end
+    if type(options) ~= "table" then return false end
     self._assetSettings = self._assetSettings or {}
 
-    if options.GridTexture ~= nil then
-        self._assetSettings.GridTexture = options.GridTexture
-    end
+    if options.GridTexture ~= nil then self._assetSettings.GridTexture = options.GridTexture end
     if options.GridTransparency ~= nil then
         self._assetSettings.GridTransparency = options.GridTransparency
     end
-    if options.GridTileSize ~= nil then
-        self._assetSettings.GridTileSize = options.GridTileSize
-    end
+    if options.GridTileSize ~= nil then self._assetSettings.GridTileSize = options.GridTileSize end
     if options.HeaderDecoration ~= nil then
         self._assetSettings.HeaderDecoration = options.HeaderDecoration
     end
@@ -1791,9 +1663,7 @@ function UI:setAssets(options)
     for _, page in ipairs(self.pages) do
         if not page._explicitIcon then
             local pageIcon = self._assetSettings.PageIcons and self._assetSettings.PageIcons[page.title]
-            if pageIcon ~= nil then
-                self:_setPageIcon(page, pageIcon)
-            end
+            if pageIcon ~= nil then self:_setPageIcon(page, pageIcon) end
         end
     end
 
@@ -1832,9 +1702,7 @@ end
 
 function UI:addPage(titleOrOptions, icon)
     local title, options = normalizeTitle(titleOrOptions, "Page")
-    if type(titleOrOptions) ~= "table" then
-        options.icon = icon
-    end
+    if type(titleOrOptions) ~= "table" then options.icon = icon end
 
     local explicitIcon = options.icon ~= nil
     local pageIcon = options.icon
@@ -1856,9 +1724,7 @@ function UI:addPage(titleOrOptions, icon)
     }, Page)
 
     function page:_ensureBuilt()
-        if self._built or self._destroyed or not self._lazyBuilder then
-            return true
-        end
+        if self._built or self._destroyed or not self._lazyBuilder then return true end
         local builder = self._lazyBuilder
         self._lazyBuilder = nil
         self._built = true
@@ -1893,15 +1759,13 @@ function UI:addPage(titleOrOptions, icon)
         LayoutOrder = #self.pages + 1,
     })
     self:_connect(nav.MouseButton2Click, function()
-        if not page._parentPage and page.TogglePin then
-            page:TogglePin()
-        end
+        if not page._parentPage and page.TogglePin then page:TogglePin() end
     end)
     local navTitle = makeText(nav, title, 12, self.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
     navTitle.Name = "Title"
     navTitle.AnchorPoint = Vector2.new(0, 0.5)
-    navTitle.Position = UDim2.new(0, 40, 0.5, 0)
-    navTitle.Size = UDim2.new(1, -64, 1, 0)
+    navTitle.Position = UDim2.new(0, 14, 0.5, 0)
+    navTitle.Size = UDim2.new(1, -40, 1, 0)
     navTitle.TextTruncate = Enum.TextTruncate.AtEnd
     navTitle.TextTransparency = 0.65
     navTitle.ZIndex = 5
@@ -1925,9 +1789,7 @@ function UI:addPage(titleOrOptions, icon)
     self:_bindTheme(starBtn, "TextColor3", "TextColor")
     page._pinStarBtn = starBtn
     self:_connect(starBtn.Activated, function()
-        if not page._parentPage and page.TogglePin then
-            page:TogglePin()
-        end
+        if not page._parentPage and page.TogglePin then page:TogglePin() end
     end)
 
     -- A single, narrow accent marker adds a modern state cue without changing
@@ -1943,23 +1805,8 @@ function UI:addPage(titleOrOptions, icon)
     })
     self:_bindTheme(indicator, "BackgroundColor3", "ModernAccent")
 
-    local image
-    local iconSpec = resolveIconAsset(pageIcon)
-    if iconSpec then
-        image = create("ImageLabel", nav, {
-            Name = "Icon",
-            AnchorPoint = Vector2.new(0, 0.5),
-            BackgroundTransparency = 1,
-            Position = UDim2.new(0, 12, 0.5, 0),
-            Size = UDim2.new(0, 16, 0, 16),
-            Image = iconSpec.Image,
-            ImageColor3 = self.Theme.TextColor,
-            ImageTransparency = 0.35,
-            ZIndex = 5,
-        })
-        applyIconProps(image, iconSpec)
-        self:_bindTheme(image, "ImageColor3", "TextColor")
-    end
+    -- Icons disabled for clean text-only sidebar (pageIcon accepted for API compatibility)
+    local image = nil
 
     local content = create("ScrollingFrame", self._main, {
         Name = "Page_" .. title,
@@ -1975,10 +1822,7 @@ function UI:addPage(titleOrOptions, icon)
         ZIndex = 2,
     })
     self:_bindTheme(content, "ScrollBarImageColor3", "DarkContrast")
-    local list = create("UIListLayout", content, {
-        SortOrder = Enum.SortOrder.LayoutOrder,
-        Padding = UDim.new(0, 10),
-    })
+    local list = create("UIListLayout", content, { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 10) })
 
     page.button = nav
     page.titleLabel = navTitle
@@ -2015,34 +1859,35 @@ function UI:addPage(titleOrOptions, icon)
     -- [OPT:UX][OPT:SCALE] Add an indented collapsible Sub-Tab under this parent tab in the sidebar.
     function page:addSubTab(subTitleOrOptions, subIcon)
         local subTitle, subOpts = normalizeTitle(subTitleOrOptions, "Sub Tab")
-        if type(subTitleOrOptions) ~= "table" then
-            subOpts.icon = subIcon
-        end
+        if type(subTitleOrOptions) ~= "table" then subOpts.icon = subIcon end
         self._subTabs = self._subTabs or {}
-        if self._subExpanded == nil then
-            self._subExpanded = true
-        end
-        subOpts.title = "↳ " .. subTitle
+        if self._subExpanded == nil then self._subExpanded = true end
+        subOpts.title = subTitle
         subOpts.icon = subOpts.icon
         local subPage = self.library:addPage(subOpts)
         subPage._parentPage = self
         subPage.button.LayoutOrder = (self.button.LayoutOrder or 1)
-        local leftPad = subPage.iconImage and subPage.iconImage.Visible and 34 or 18
-        subPage.titleLabel.Position = UDim2.new(0, leftPad, 0.5, 0)
-        subPage.titleLabel.Size = UDim2.new(1, -(leftPad + 6), 1, 0)
+        subPage.titleLabel.Position = UDim2.new(0, 24, 0.5, 0)
+        subPage.titleLabel.Size = UDim2.new(1, -30, 1, 0)
         subPage.titleLabel.TextSize = 11
         subPage.button.Size = UDim2.new(1, 0, 0, 22)
         subPage.button.Visible = self._subExpanded
 
         -- Compact child toggle chevron on parent tab button (created once)
         if not self._subChevron then
-            local chev = makeText(self.button, "▾", 10, self.library.Theme.TextColor, Enum.Font.GothamBold, Enum.TextXAlignment.Right)
-            chev.Name = "SubChevron"
-            chev.AnchorPoint = Vector2.new(1, 0.5)
-            chev.Position = UDim2.new(1, -8, 0.5, 0)
-            chev.Size = UDim2.new(0, 14, 0, 14)
-            chev.ZIndex = 6
-            self.library:_bindTheme(chev, "TextColor3", "TextColor")
+            local chev = create("ImageLabel", self.button, {
+                Name = "SubChevron",
+                AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.new(1, -8, 0.5, 0),
+                Size = UDim2.new(0, 10, 0, 10),
+                BackgroundTransparency = 1,
+                Image = "rbxassetid://5012539403",
+                ImageColor3 = self.library.Theme.TextColor,
+                ImageTransparency = 0.25,
+                Rotation = self._subExpanded and 0 or -90,
+                ZIndex = 6,
+            })
+            self.library:_bindTheme(chev, "ImageColor3", "TextColor")
             self._subChevron = chev
 
             local chevBtn = create("TextButton", self.button, {
@@ -2061,21 +1906,13 @@ function UI:addPage(titleOrOptions, icon)
         end
 
         -- Hide star button on child sub-tabs and shift parent tab's star left of the chevron
-        if subPage._pinStarBtn then
-            subPage._pinStarBtn.Visible = false
-        end
-        if self._pinStarBtn then
-            self._pinStarBtn.Position = UDim2.new(1, -24, 0.5, 0)
-        end
+        if subPage._pinStarBtn then subPage._pinStarBtn.Visible = false end
+        if self._pinStarBtn then self._pinStarBtn.Position = UDim2.new(1, -24, 0.5, 0) end
         local parentTitle = self.button and self.button:FindFirstChild("Title")
-        if parentTitle and parentTitle:IsA("TextLabel") then
-            parentTitle.Size = UDim2.new(1, -82, 1, 0)
-        end
+        if parentTitle and parentTitle:IsA("TextLabel") then parentTitle.Size = UDim2.new(1, -56, 1, 0) end
 
         table.insert(self._subTabs, subPage)
-        if self.library._repackNav then
-            self.library:_repackNav()
-        end
+        if self.library._repackNav then self.library:_repackNav() end
         return subPage
     end
 
@@ -2102,14 +1939,10 @@ function UI:addPage(titleOrOptions, icon)
             end
             tween(star, 0.14, { TextSize = nextPin and 14 or 12 }, nil, nil, self.library)
             task.delay(0.14, function()
-                if star.Parent then
-                    tween(star, 0.12, { TextSize = 12 }, nil, nil, self.library)
-                end
+                if star.Parent then tween(star, 0.12, { TextSize = 12 }, nil, nil, self.library) end
             end)
         end
-        if self.library and self.library._repackNav then
-            self.library:_repackNav()
-        end
+        if self.library and self.library._repackNav then self.library:_repackNav() end
         return self
     end
 
@@ -2126,10 +1959,7 @@ function UI:addPage(titleOrOptions, icon)
             self._subExpanded = not self._subExpanded
         end
         local expanded = self._subExpanded
-        if self._subChevron then
-            self._subChevron.Text = expanded and "▾" or "▸"
-            tween(self._subChevron, 0.18, { Rotation = expanded and 0 or -90 })
-        end
+        if self._subChevron then tween(self._subChevron, 0.18, { Rotation = expanded and 0 or -90 }) end
         self._subAnimToken = (self._subAnimToken or 0) + 1
         local tok = self._subAnimToken
         for _, sp in ipairs(self._subTabs) do
@@ -2145,9 +1975,7 @@ function UI:addPage(titleOrOptions, icon)
                     end
                     tween(btn, 0.2, { Size = UDim2.new(1, 0, 0, 22) })
                 else
-                    if sp.titleLabel then
-                        tween(sp.titleLabel, 0.14, { TextTransparency = 1 })
-                    end
+                    if sp.titleLabel then tween(sp.titleLabel, 0.14, { TextTransparency = 1 }) end
                     tween(btn, 0.16, { Size = UDim2.new(1, 0, 0, 0) })
                     task.delay(0.17, function()
                         if tok == self._subAnimToken and not self._subExpanded and btn and btn.Parent then
@@ -2160,12 +1988,8 @@ function UI:addPage(titleOrOptions, icon)
         return self._subExpanded
     end
 
-    if #self.pages == 1 then
-        self:SelectPage(page)
-    end
-    if isLazy and self._autoPrewarm and self._schedulePrewarm then
-        self:_schedulePrewarm()
-    end
+    if #self.pages == 1 then self:SelectPage(page) end
+    if isLazy and self._autoPrewarm and self._schedulePrewarm then self:_schedulePrewarm() end
     return page
 end
 
@@ -2213,15 +2037,9 @@ function UI:SelectPage(pageOrTitle)
             end
         end
     end
-    if not selected or selected.library ~= self or selected._destroyed then
-        return false
-    end
-    if self._settingsOverlayOpen then
-        self:CloseSettings()
-    end
-    if self.focusedPage == selected then
-        return true
-    end
+    if not selected or selected.library ~= self or selected._destroyed then return false end
+    if self._settingsOverlayOpen then self:CloseSettings() end
+    if self.focusedPage == selected then return true end
 
     self._pageSelectionToken = (self._pageSelectionToken or 0) + 1
     local token = self._pageSelectionToken
@@ -2234,9 +2052,7 @@ function UI:SelectPage(pageOrTitle)
         local active = page == selected
         page.titleLabel.TextTransparency = active and 0 or 0.65
         page.titleLabel.Font = active and Enum.Font.GothamSemibold or Enum.Font.Gotham
-        if page.iconImage then
-            page.iconImage.ImageTransparency = active and 0 or 0.64
-        end
+        if page.iconImage then page.iconImage.ImageTransparency = active and 0 or 0.64 end
         if page.indicator then
             tween(page.indicator, 0.12, {
                 BackgroundTransparency = active and 0.12 or 1,
@@ -2251,9 +2067,7 @@ function UI:SelectPage(pageOrTitle)
     end
 
     -- Ensure lazy page is built immediately if user opened it before prewarm finished
-    if not selected._built and selected._ensureBuilt then
-        selected:_ensureBuilt()
-    end
+    if not selected._built and selected._ensureBuilt then selected:_ensureBuilt() end
 
     selected.container.Visible = true
     if selected.lastPosition then
@@ -2262,9 +2076,7 @@ function UI:SelectPage(pageOrTitle)
 
     -- Reveal ALL sections simultaneously in parallel with smooth fade-in (zero task.wait blocking!)
     for _, newSection in ipairs(selected.sections) do
-        if token ~= self._pageSelectionToken or self._destroyed then
-            return false
-        end
+        if token ~= self._pageSelectionToken or self._destroyed then return false end
         if newSection.outer and newSection.outer.Parent then
             newSection.outer.ImageTransparency = 0.55
             tween(newSection.outer, 0.2, { ImageTransparency = 0 }, nil, nil, self)
@@ -2329,10 +2141,7 @@ function Page:addSection(titleOrOptions)
     heading.ZIndex = 2
     self.library:_bindTheme(heading, "TextColor3", "TextColor")
 
-    local layout = create("UIListLayout", content, {
-        SortOrder = Enum.SortOrder.LayoutOrder,
-        Padding = UDim.new(0, 4),
-    })
+    local layout = create("UIListLayout", content, { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 4) })
 
     -- [OPT:UX] Optional collapsible header toggle (Classic Venyx look, minimal chevron indicator).
     if collapsible then
@@ -2370,9 +2179,7 @@ function Page:addSection(titleOrOptions)
         local ui = self.page and self.page.library
         if not self._collapsed then
             for _, child in ipairs(self.container:GetChildren()) do
-                if child:IsA("GuiObject") and child ~= self.titleLabel then
-                    child.Visible = true
-                end
+                if child:IsA("GuiObject") and child ~= self.titleLabel then child.Visible = true end
             end
             local targetH = self.layout and self.layout.AbsoluteContentSize.Y or 20
             tween(self.container, 0.22, { Size = UDim2.new(1, -16, 0, targetH) }, nil, nil, ui)
@@ -2384,9 +2191,7 @@ function Page:addSection(titleOrOptions)
             task.delay(0.21, function()
                 if tok == self._collapseAnimToken and self._collapsed and not self._destroyed then
                     for _, child in ipairs(self.container:GetChildren()) do
-                        if child:IsA("GuiObject") and child ~= self.titleLabel then
-                            child.Visible = false
-                        end
+                        if child:IsA("GuiObject") and child ~= self.titleLabel then child.Visible = false end
                     end
                     if self.page then self.page:Resize() end
                 end
@@ -2631,7 +2436,7 @@ function Page:addSection(titleOrOptions)
                         end
                         local nextIdx = (curIdx % #list) + 1
                         it.value = list[nextIdx]
-                        valueLbl.Text = tostring(it.value) .. " ▾"
+                        valueLbl.Text = tostring(it.value) .. " v"
                         if it.flag then ui:SetState(it.flag, it.value, true) end
                         safeCall(it.callback, it.value)
                     end
@@ -2746,7 +2551,7 @@ function Page:addSection(titleOrOptions)
                 slot.title.TextXAlignment = Enum.TextXAlignment.Left
                 slot.valueLbl.Visible = true
                 slot.valueLbl.Position = UDim2.new(1, -10, 0.5, 0)
-                slot.valueLbl.Text = tostring(it.value or "Select") .. " ▾"
+                slot.valueLbl.Text = tostring(it.value or "Select") .. " v"
             end
             slot.item = it
         end
@@ -2926,9 +2731,7 @@ function Page:addSection(titleOrOptions)
 
     section:Resize()
     self.library:_connect(layout:GetPropertyChangedSignal("AbsoluteContentSize"), function()
-        if not section._destroyed then
-            section:Resize()
-        end
+        if not section._destroyed then section:Resize() end
     end)
     return section
 end
@@ -2943,9 +2746,7 @@ function Section:_makeHandle(title, root, kind, optionsOrFlag)
     table.insert(self.modules, root)
     handle._setTitle = function(_, newTitle)
         local titleObject = root:FindFirstChild("Title")
-        if titleObject and titleObject:IsA("TextLabel") then
-            titleObject.Text = tostring(newTitle)
-        end
+        if titleObject and titleObject:IsA("TextLabel") then titleObject.Text = tostring(newTitle) end
     end
     return handle
 end
@@ -3054,15 +2855,11 @@ function Section:addButton(titleOrOptions, callback)
     handle._callback = callback
     handle._titleLabel = label
     handle._iconExplicit = iconExplicit
-    if buttonIconValue ~= nil then
-        ui:_setButtonIcon(handle, buttonIconValue)
-    end
+    if buttonIconValue ~= nil then ui:_setButtonIcon(handle, buttonIconValue) end
     local debounce = false
 
     function handle:Press()
-        if debounce or self._destroyed or not button.Parent then
-            return false
-        end
+        if debounce or self._destroyed or not button.Parent then return false end
 
         debounce = true
         venyxPop(button, 10)
@@ -3085,14 +2882,10 @@ function Section:addButton(titleOrOptions, callback)
         label.TextSize = 0
         tween(label, 0.2, { TextSize = 14 })
 
-        if type(self._callback) == "function" then
-            safeCall(self._callback)
-        end
+        if type(self._callback) == "function" then safeCall(self._callback) end
 
         task.delay(0.2, function()
-            if button.Parent then
-                tween(label, 0.2, { TextSize = 12 })
-            end
+            if button.Parent then tween(label, 0.2, { TextSize = 12 }) end
             debounce = false
         end)
 
@@ -3110,9 +2903,7 @@ function Section:addButton(titleOrOptions, callback)
                 ui:_setButtonIcon(self, mappedIcon)
             end
         end
-        if nextOptions.callback ~= nil then
-            self._callback = nextOptions.callback
-        end
+        if nextOptions.callback ~= nil then self._callback = nextOptions.callback end
         return self
     end
 
@@ -3128,9 +2919,7 @@ function Section:addToggle(titleOrOptions, defaultValue, callback)
     local title, options = normalizeTitle(titleOrOptions, "Toggle")
     if type(titleOrOptions) == "table" then
         defaultValue = options.toggled
-        if defaultValue == nil then
-            defaultValue = options.default
-        end
+        if defaultValue == nil then defaultValue = options.default end
         callback = options.callback
     end
 
@@ -3200,9 +2989,7 @@ function Section:addToggle(titleOrOptions, defaultValue, callback)
         })
 
         task.delay(0.1, function()
-            if thisToken ~= renderToken or not knob.Parent then
-                return
-            end
+            if thisToken ~= renderToken or not knob.Parent then return end
             tween(knob, 0.1, {
                 Size = UDim2.new(1, -22, 1, -4),
                 Position = destination,
@@ -3212,9 +2999,7 @@ function Section:addToggle(titleOrOptions, defaultValue, callback)
     end
 
     local function updateFromCallback(nextTitle, nextValue)
-        if nextTitle ~= nil then
-            label.Text = tostring(nextTitle)
-        end
+        if nextTitle ~= nil then label.Text = tostring(nextTitle) end
         if nextValue ~= nil then
             value = nextValue == true
             render(value)
@@ -3228,9 +3013,7 @@ function Section:addToggle(titleOrOptions, defaultValue, callback)
     function handle:Set(nextValue, silent)
         value = nextValue == true
         render(value)
-        if not silent then
-            safeCall(self._callback, value)
-        end
+        if not silent then safeCall(self._callback, value) end
         return value
     end
 
@@ -3245,9 +3028,7 @@ function Section:addToggle(titleOrOptions, defaultValue, callback)
             label.Text = tostring(nextOptions.title)
             self.Options.title = tostring(nextOptions.title)
         end
-        if nextOptions.callback ~= nil then
-            self._callback = nextOptions.callback
-        end
+        if nextOptions.callback ~= nil then self._callback = nextOptions.callback end
         if nextOptions.toggled ~= nil then
             self:Set(nextOptions.toggled)
         elseif nextOptions.value ~= nil then
@@ -3280,9 +3061,7 @@ function Section:addMobileSupportToggle(titleOrOptions, defaultValue, callback)
         callback = options.callback
     end
 
-    if defaultValue == nil then
-        defaultValue = ui._mobileEnabled == true
-    end
+    if defaultValue == nil then defaultValue = ui._mobileEnabled == true end
 
     local handle = self:addToggle(title, defaultValue, function(enabled)
         ui:EnableMobileSupport(enabled)
@@ -3380,9 +3159,7 @@ function Section:addTextbox(titleOrOptions, defaultValue, callback)
     end))
     handle:_track(box:GetPropertyChangedSignal("Text"):Connect(function()
         value = box.Text
-        if box:IsFocused() and not handle._suppressTextCallback then
-            safeFire(handle._callback, box.Text)
-        end
+        if box:IsFocused() and not handle._suppressTextCallback then safeFire(handle._callback, box.Text) end
     end))
     handle:_track(box.FocusLost:Connect(function(enterPressed)
         value = box.Text
@@ -3468,9 +3245,7 @@ function Section:addKeybind(titleOrOptions, key, callback, changedCallback)
             local bucket = ui._keybindMap[oldKey]
             if bucket then
                 bucket[handle] = nil
-                if next(bucket) == nil then
-                    ui._keybindMap[oldKey] = nil
-                end
+                if next(bucket) == nil then ui._keybindMap[oldKey] = nil end
             end
         end
     end
@@ -3488,9 +3263,7 @@ function Section:addKeybind(titleOrOptions, key, callback, changedCallback)
     function handle:Set(nextKey, silent)
         local valid = typeof(nextKey) == "EnumItem"
             and (nextKey.EnumType == Enum.KeyCode or nextKey.EnumType == Enum.UserInputType)
-        if not valid then
-            nextKey = Enum.KeyCode.Unknown
-        end
+        if not valid then nextKey = Enum.KeyCode.Unknown end
         unbindKeyMap(currentKey)
         currentKey = nextKey
         bindKeyMap(currentKey)
@@ -3538,9 +3311,7 @@ end
 
 local function hexToColor(text)
     local hex = tostring(text or ""):gsub("#", "")
-    if #hex ~= 6 or not hex:match("^%x%x%x%x%x%x$") then
-        return nil
-    end
+    if #hex ~= 6 or not hex:match("^%x%x%x%x%x%x$") then return nil end
     return Color3.fromRGB(
         tonumber(hex:sub(1, 2), 16),
         tonumber(hex:sub(3, 4), 16),
@@ -3613,9 +3384,7 @@ function Section:addColorPicker(titleOrOptions, defaultColor, callback)
         canvasCursor.Position = UDim2.new(saturation, 0, 1 - brightness, 0)
         hueSelect.Position = UDim2.new(hue, 0, 0, 0)
         for channel, box in pairs(rgbBoxes) do
-            if UserInputService:GetFocusedTextBox() ~= box then
-                box.Text = tostring(rgb[channel])
-            end
+            if UserInputService:GetFocusedTextBox() ~= box then box.Text = tostring(rgb[channel]) end
         end
     end
 
@@ -3640,9 +3409,7 @@ function Section:addColorPicker(titleOrOptions, defaultColor, callback)
         if popup and popup.Parent then
             popupTween = tween(popup, 0.2, { Size = UDim2.new(0, 0, 0, 0) })
             task.delay(0.22, function()
-                if not popupOpen and popup and popup.Parent then
-                    popup.Visible = false
-                end
+                if not popupOpen and popup and popup.Parent then popup.Visible = false end
             end)
         end
     end
@@ -3674,9 +3441,7 @@ function Section:addColorPicker(titleOrOptions, defaultColor, callback)
     local function beginDrag(mode, inputObject)
         stopDrag()
         draggingMode = mode
-        if inputObject.UserInputType == Enum.UserInputType.Touch then
-            activeTouch = inputObject
-        end
+        if inputObject.UserInputType == Enum.UserInputType.Touch then activeTouch = inputObject end
         if mode == "Canvas" then
             setCanvasFromInput(inputObject.Position)
         else
@@ -3754,10 +3519,7 @@ function Section:addColorPicker(titleOrOptions, defaultColor, callback)
             Size = UDim2.new(1, -18, 1, -40),
             ZIndex = 41,
         })
-        create("UIListLayout", content, {
-            SortOrder = Enum.SortOrder.LayoutOrder,
-            Padding = UDim.new(0, 6),
-        })
+        create("UIListLayout", content, { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 6) })
 
         canvas = create("ImageButton", content, {
             Name = "Canvas",
@@ -3923,9 +3685,7 @@ function Section:addColorPicker(titleOrOptions, defaultColor, callback)
     local function openPicker()
         if popupOpen then return end
         ensurePopup()
-        if ui._activePicker and ui._activePicker ~= handle then
-            ui._activePicker:Close()
-        end
+        if ui._activePicker and ui._activePicker ~= handle then ui._activePicker:Close() end
         popupOpen = true
         ui._activePicker = handle
         if popupTween then pcall(function() popupTween:Cancel() end) end
@@ -4365,9 +4125,7 @@ function Section:_addDropdown(titleOrOptions, list, defaultValue, callback, mult
     local function clearOptions()
         disconnectMany(optionConnections)
         for _, entry in ipairs(optionEntries) do
-            if entry.button and entry.button.Parent then
-                entry.button:Destroy()
-            end
+            if entry.button and entry.button.Parent then entry.button:Destroy() end
         end
         table.clear(optionEntries)
         optionsBuilt = false
@@ -4478,14 +4236,10 @@ function Section:_addDropdown(titleOrOptions, list, defaultValue, callback, mult
     end
 
     ensureOptionsBuilt = function()
-        if not optionsBuilt then
-            rebuildOptions()
-        end
+        if not optionsBuilt then rebuildOptions() end
     end
 
-    if #items <= DROPDOWN_LAZY_THRESHOLD then
-        rebuildOptions()
-    end
+    if #items <= DROPDOWN_LAZY_THRESHOLD then rebuildOptions() end
 
     redraw = function()
         local query = searchable and search.Text:lower() or ""
@@ -4494,9 +4248,7 @@ function Section:_addDropdown(titleOrOptions, list, defaultValue, callback, mult
             if entry.active then
                 local matches = (query == "") or (entry.lowerText:find(query, 1, true) ~= nil)
                 entry.button.Visible = matches
-                if matches then
-                    count = count + 1
-                end
+                if matches then count = count + 1 end
             else
                 entry.button.Visible = false
             end
@@ -4505,9 +4257,7 @@ function Section:_addDropdown(titleOrOptions, list, defaultValue, callback, mult
         visibleOptionCount = count
         optionsFrame.CanvasSize = UDim2.new(0, 0, 0, count * 34 + 4)
         optionsFrame.Size = UDim2.new(1, 0, 0, math.max(24, math.min(count, 3) * 34))
-        if opened then
-            tween(row, 0.3, { Size = UDim2.new(1, 0, 0, 66 + math.min(count, 3) * 34) })
-        end
+        if opened then tween(row, 0.3, { Size = UDim2.new(1, 0, 0, 66 + math.min(count, 3) * 34) }) end
     end
     handle:_track(header.Activated:Connect(function()
         setOpen(not opened)
@@ -4542,9 +4292,7 @@ function Section:_addDropdown(titleOrOptions, list, defaultValue, callback, mult
         if nextOptions.callback ~= nil then self._callback = nextOptions.callback end
         if nextOptions.list then
             items = nextOptions.list
-            if opened or optionsBuilt or #items <= DROPDOWN_LAZY_THRESHOLD then
-                rebuildOptions()
-            end
+            if opened or optionsBuilt or #items <= DROPDOWN_LAZY_THRESHOLD then rebuildOptions() end
         end
         if nextOptions.default ~= nil then self:Set(nextOptions.default, true) end
         updateHeader()
@@ -4574,7 +4322,6 @@ function Section:addMultiDropdown(title, list, defaultValues, callback)
     return self:_addDropdown(title, list, defaultValues, callback, true, true)
 end
 
-
 -- [OPT:GC][OPT:SCALE] Circular Ring-Buffer Console (reuses maxLines TextLabels, 0 Instance churn).
 function Section:addConsole(titleOrOptions)
     local title, options = normalizeTitle(titleOrOptions, "Console")
@@ -4603,10 +4350,7 @@ function Section:addConsole(titleOrOptions)
         ZIndex = 3,
     })
     ui:_bindTheme(scroller, "ScrollBarImageColor3", "LightContrast")
-    create("UIListLayout", scroller, {
-        SortOrder = Enum.SortOrder.LayoutOrder,
-        Padding = UDim.new(0, 2),
-    })
+    create("UIListLayout", scroller, { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) })
 
     local labels = {}
     local lineHistory = {}
@@ -4655,9 +4399,7 @@ function Section:addConsole(titleOrOptions)
         local count = math.min(totalWrites, maxLines)
         for i = 1, count do
             local idx = ((head - count + i - 1) % maxLines) + 1
-            if lineHistory[idx] ~= nil then
-                out[#out + 1] = lineHistory[idx]
-            end
+            if lineHistory[idx] ~= nil then out[#out + 1] = lineHistory[idx] end
         end
         return out
     end
@@ -4951,9 +4693,7 @@ function Section:addRangeSlider(titleOrOptions, defaultMin, defaultMax, minValue
     end
     bindThumbDrag(minThumb, false)
     bindThumbDrag(maxThumb, true)
-    if options.flag then
-        ui._controls[options.flag] = handle
-    end
+    if options.flag then ui._controls[options.flag] = handle end
     if options.info then handle:AddInfo(options.info) end
     return handle
 end
@@ -5301,9 +5041,7 @@ function Section:addRadioGroup(titleOrOptions, items, defaultValue, callback)
         end
     end
     local selected = options.default
-    if selected == nil and #normalized > 0 then
-        selected = normalized[1].value
-    end
+    if selected == nil and #normalized > 0 then selected = normalized[1].value end
 
     local root = create("ImageLabel", self.container, {
         Name = "RadioGroup_" .. title,
@@ -5388,10 +5126,7 @@ function Section:addRadioGroup(titleOrOptions, items, defaultValue, callback)
                 ZIndex = 4,
             })
             create("UICorner", ring, { CornerRadius = UDim.new(1, 0) })
-            local ringStroke = create("UIStroke", ring, {
-                Color = SEMANTIC.RingIdle,
-                Thickness = 1.4,
-            })
+            local ringStroke = create("UIStroke", ring, { Color = SEMANTIC.RingIdle, Thickness = 1.4 })
             local dot = create("Frame", ring, {
                 Name = "Dot",
                 AnchorPoint = Vector2.new(0.5, 0.5),
@@ -5639,9 +5374,7 @@ function Section:addStat(titleOrOptions, initialValue, valueColor)
     valLabel.Size = UDim2.new(0.45, -10, 1, 0)
     valLabel.TextTruncate = Enum.TextTruncate.AtEnd
     valLabel.ZIndex = 3
-    if not options.color then
-        ui:_bindTheme(valLabel, "TextColor3", "TextColor")
-    end
+    if not options.color then ui:_bindTheme(valLabel, "TextColor3", "TextColor") end
 
     local handle = self:_makeHandle(title, row, "Stat", options)
     handle._titleLabel = label
@@ -5649,9 +5382,7 @@ function Section:addStat(titleOrOptions, initialValue, valueColor)
     function handle:Set(nextVal, nextColor)
         curVal = tostring(nextVal ~= nil and nextVal or "")
         valLabel.Text = curVal
-        if typeof(nextColor) == "Color3" then
-            valLabel.TextColor3 = nextColor
-        end
+        if typeof(nextColor) == "Color3" then valLabel.TextColor3 = nextColor end
         return self
     end
     if options.info then handle:AddInfo(options.info) end
@@ -5683,9 +5414,7 @@ function Section:addBadge(titleOrOptions, badgeText, statusOrColor, actionCallba
     local curText = tostring(options.text or "Idle")
     local function resolveColor(c)
         if typeof(c) == "Color3" then return c end
-        if type(c) == "string" then
-            return BADGE_PRESETS[c:lower()] or ui.Theme.ModernAccent
-        end
+        if type(c) == "string" then return BADGE_PRESETS[c:lower()] or ui.Theme.ModernAccent end
         return BADGE_PRESETS.idle
     end
     local curColor = resolveColor(options.status or options.color)
@@ -5712,11 +5441,7 @@ function Section:addBadge(titleOrOptions, badgeText, statusOrColor, actionCallba
         ZIndex = 4,
     })
     create("UICorner", pill, { CornerRadius = UDim.new(1, 0) })
-    local pillStroke = create("UIStroke", pill, {
-        Color = curColor,
-        Thickness = 1,
-        Transparency = 0.45,
-    })
+    local pillStroke = create("UIStroke", pill, { Color = curColor, Thickness = 1, Transparency = 0.45 })
     local dot = create("Frame", pill, {
         Name = "Dot",
         AnchorPoint = Vector2.new(0, 0.5),
@@ -5760,9 +5485,7 @@ function Section:addBadge(titleOrOptions, badgeText, statusOrColor, actionCallba
     end
 
     handle:_track(pill.MouseButton1Click:Connect(function()
-        if type(handle._callback) == "function" then
-            safeCall(handle._callback, curText)
-        end
+        if type(handle._callback) == "function" then safeCall(handle._callback, curText) end
     end))
     if options.info then handle:AddInfo(options.info) end
     return handle
@@ -5835,12 +5558,17 @@ function Section:addPlayerPicker(titleOrOptions, defaultPlayer, callback)
     selLbl.ZIndex = 4
     ui:_bindTheme(selLbl, "TextColor3", "TextColor")
 
-    local arrow = makeText(topBtn, "▾", 11, ui.Theme.TextColor, Enum.Font.GothamBold, Enum.TextXAlignment.Center)
-    arrow.AnchorPoint = Vector2.new(1, 0.5)
-    arrow.Position = UDim2.new(1, -6, 0.5, 0)
-    arrow.Size = UDim2.new(0, 16, 0, 16)
-    arrow.ZIndex = 4
-    ui:_bindTheme(arrow, "TextColor3", "TextColor")
+    local arrow = create("ImageLabel", topBtn, {
+        Name = "Arrow",
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -8, 0.5, 0),
+        Size = UDim2.new(0, 10, 0, 10),
+        BackgroundTransparency = 1,
+        Image = "rbxassetid://5012539403",
+        ImageColor3 = ui.Theme.TextColor,
+        ZIndex = 4,
+    })
+    ui:_bindTheme(arrow, "ImageColor3", "TextColor")
 
     local drawer = create("ImageLabel", root, {
         Name = "Drawer",
@@ -6088,9 +5816,7 @@ function Section:addHoldButton(titleOrOptions, durationOrCallback, callback)
         holding = true
         holdToken += 1
         local tok = holdToken
-        if inputObject.UserInputType == Enum.UserInputType.Touch then
-            activeTouch = inputObject
-        end
+        if inputObject.UserInputType == Enum.UserInputType.Touch then activeTouch = inputObject end
         label.Text = confirmText
         fill.BackgroundColor3 = accentColor
         fill.Size = UDim2.new(0, 0, 1, 0)
@@ -6109,9 +5835,7 @@ function Section:addHoldButton(titleOrOptions, durationOrCallback, callback)
             if endConn then endConn:Disconnect(); endConn = nil end
             fill.BackgroundColor3 = SEMANTIC.Success
             label.Text = tostring(options.doneText or "Confirmed!")
-            if type(handle._callback) == "function" then
-                safeCall(handle._callback)
-            end
+            if type(handle._callback) == "function" then safeCall(handle._callback) end
             task.delay(0.45, function()
                 if btn.Parent and not holding then
                     tween(fill, 0.25, { Size = UDim2.new(0, 0, 1, 0) }, nil, nil, ui)
@@ -6137,15 +5861,12 @@ function Section:addHoldButton(titleOrOptions, durationOrCallback, callback)
 end
 Section.AddHoldButton = Section.addHoldButton
 
-
 -- [OPT:SCALE][OPT:CPU] Coalesced & Sleep-Aware Resize.
 -- Adding 500 controls in a loop triggers ONE layout pass per frame instead of 500.
 -- Hidden pages & collapsed UI defer their Resize until opened.
 function Section:_flushResize()
     self._resizeQueued = false
-    if self._destroyed or not self.outer or not self.outer.Parent or not self.layout then
-        return
-    end
+    if self._destroyed or not self.outer or not self.outer.Parent or not self.layout then return end
     local page = self.page
     local ui = page and page.library
     if ui and ((ui._batchDepth and ui._batchDepth > 0) or (ui._collapsed and ui._autoSleep) or (ui.focusedPage and ui.focusedPage ~= page and not page._isOverlay)) then
@@ -6156,9 +5877,7 @@ function Section:_flushResize()
     local contentHeight = self._collapsed and 20 or self.layout.AbsoluteContentSize.Y
     self.container.Size = UDim2.new(1, -16, 0, contentHeight)
     self.outer.Size = UDim2.new(1, -10, 0, math.max(28, contentHeight + 16))
-    if page then
-        page:Resize()
-    end
+    if page then page:Resize() end
 end
 
 function Section:Resize(immediate)
@@ -6166,14 +5885,10 @@ function Section:Resize(immediate)
         self:_flushResize()
         return
     end
-    if self._resizeQueued then
-        return
-    end
+    if self._resizeQueued then return end
     self._resizeQueued = true
     task.defer(function()
-        if not self._destroyed then
-            self:_flushResize()
-        end
+        if not self._destroyed then self:_flushResize() end
     end)
 end
 
@@ -6248,9 +5963,7 @@ end
 -- [OPT:SCALE][OPT:CPU] Coalesced & Sleep-Aware Page CanvasSize update.
 function Page:_flushResize()
     self._resizeQueued = false
-    if self._destroyed or not self.container or not self.container.Parent or not self.layout then
-        return
-    end
+    if self._destroyed or not self.container or not self.container.Parent or not self.layout then return end
     local ui = self.library
     if ui and ((ui._batchDepth and ui._batchDepth > 0) or (ui._collapsed and ui._autoSleep) or (ui.focusedPage and ui.focusedPage ~= self)) then
         self._dirtyResize = true
@@ -6265,14 +5978,10 @@ function Page:Resize(immediate)
         self:_flushResize()
         return
     end
-    if self._resizeQueued then
-        return
-    end
+    if self._resizeQueued then return end
     self._resizeQueued = true
     task.defer(function()
-        if not self._destroyed then
-            self:_flushResize()
-        end
+        if not self._destroyed then self:_flushResize() end
     end)
 end
 
@@ -6397,9 +6106,7 @@ UI.Toggle = UI.toggle
 -- disconnects button signals on close, skips Glow when _lowGpu is enabled, and clears references.
 function UI:Notify(options, text, duration)
     if self._destroyed then return nil end
-    if type(options) ~= "table" then
-        options = { title = options, text = text, duration = duration }
-    end
+    if type(options) ~= "table" then options = { title = options, text = text, duration = duration } end
     options = options or {}
     local title = tostring(options.title or "Notification")
     local message = tostring(options.text or options.description or "")
@@ -6412,9 +6119,7 @@ function UI:Notify(options, text, duration)
     local MAX_STACK = 6
     while #activeList >= MAX_STACK do
         local oldest = table.remove(activeList, 1)
-        if oldest and oldest.close then
-            pcall(oldest.close, false, false)
-        end
+        if oldest and oldest.close then pcall(oldest.close, false, false) end
     end
 
     local textBounds = TextService:GetTextSize(message, 12, Enum.Font.Gotham, Vector2.new(260, 40))
@@ -6498,9 +6203,7 @@ function UI:Notify(options, text, duration)
                 break
             end
         end
-        if callCallback then
-            safeFire(callback, result)
-        end
+        if callCallback then safeFire(callback, result) end
         if notification.Parent then
             tween(notification, 0.16, { Size = UDim2.new(0, targetWidth, 0, 0) })
             task.delay(0.18, function()
@@ -6744,9 +6447,7 @@ function UI:ImportConfig(config)
         local pinSet = {}
         for _, name in ipairs(config.PinnedTabs) do pinSet[tostring(name)] = true end
         for _, p in ipairs(self.pages) do
-            if not p._parentPage and p.SetPinned then
-                p:SetPinned(pinSet[tostring(p.title)] == true)
-            end
+            if not p._parentPage and p.SetPinned then p:SetPinned(pinSet[tostring(p.title)] == true) end
         end
     end
     if type(config.PinnedControls) == "table" then
@@ -6765,16 +6466,12 @@ end
 -- [OPT:CPU][OPT:IO] Skips redundant disk writes when serialized JSON is unchanged.
 function UI:SaveConfig(fileName, force)
     local writer = writefile
-    if type(writer) ~= "function" then
-        return false, "writefile is not available in this environment"
-    end
+    if type(writer) ~= "function" then return false, "writefile is not available in this environment" end
     local okEncode, encoded = pcall(function()
         return HttpService:JSONEncode(self:ExportConfig())
     end)
     if not okEncode then return false, tostring(encoded) end
-    if not force and encoded == self._lastSavedJson then
-        return true, "unchanged"
-    end
+    if not force and encoded == self._lastSavedJson then return true, "unchanged" end
     local targetPath = tostring(fileName or "VenyxConfig.json")
     if type(makefolder) == "function" then
         local normalized = targetPath:gsub("\\", "/")
@@ -6788,9 +6485,7 @@ function UI:SaveConfig(fileName, force)
                     local okCheck, resCheck = pcall(isfolder, acc)
                     exists = okCheck and resCheck == true
                 end
-                if not exists then
-                    pcall(makefolder, acc)
-                end
+                if not exists then pcall(makefolder, acc) end
             end
         end
     end
@@ -6806,9 +6501,7 @@ function UI:SaveConfigDebounced(fileName, delaySeconds)
     local token = self._saveDebounceToken
     local waitTime = tonumber(delaySeconds) or 0.4
     task.delay(waitTime, function()
-        if self._destroyed or token ~= self._saveDebounceToken then
-            return
-        end
+        if self._destroyed or token ~= self._saveDebounceToken then return end
         self:SaveConfig(fileName)
     end)
     return true
@@ -6816,9 +6509,7 @@ end
 
 function UI:LoadConfig(fileName)
     local reader = readfile
-    if type(reader) ~= "function" then
-        return false, "readfile is not available in this environment"
-    end
+    if type(reader) ~= "function" then return false, "readfile is not available in this environment" end
     local okRead, content = pcall(reader, tostring(fileName or "VenyxConfig.json"))
     if not okRead then return false, tostring(content) end
     local okDecode, config = pcall(function() return HttpService:JSONDecode(content) end)
@@ -6879,9 +6570,7 @@ function UI:Destroy()
         pcall(function() self._teardownConn:Disconnect() end)
         self._teardownConn = nil
     end
-    if self._gui and self._gui.Parent then
-        self._gui:Destroy()
-    end
+    if self._gui and self._gui.Parent then self._gui:Destroy() end
     self._controls = {}
     self.pages = {}
 end
@@ -6889,9 +6578,7 @@ end
 -- [OPT:GPU] Runtime Low GPU toggle (hides Glow ImageSlice layers for weaker devices).
 function UI:SetLowGpu(enabled)
     self._lowGpu = enabled == true
-    if self._mainGlow and self._mainGlow.Parent then
-        self._mainGlow.Visible = not self._lowGpu
-    end
+    if self._mainGlow and self._mainGlow.Parent then self._mainGlow.Visible = not self._lowGpu end
     return self._lowGpu
 end
 
@@ -6977,9 +6664,7 @@ function UI:BuildChunked(tasks, budgetMs, onDone)
         self:BeginBatch()
         for i = 1, total do
             if self._destroyed or cancelled then break end
-            if type(tasks[i]) == "function" then
-                safeCall(tasks[i], i)
-            end
+            if type(tasks[i]) == "function" then safeCall(tasks[i], i) end
             if i < total and (os.clock() - frameStart) >= budgetSec then
                 self:EndBatch()
                 RunService.Heartbeat:Wait()
@@ -7029,9 +6714,7 @@ function UI:PrewarmLazyPages(budgetMs, onDone)
     local handle
     handle = self:BuildChunked(tasks, budgetMs or self._frameBudgetMs or 4, function(elapsed)
         self._prewarmRunning = false
-        if self._prewarmHandle == handle then
-            self._prewarmHandle = nil
-        end
+        if self._prewarmHandle == handle then self._prewarmHandle = nil end
         -- Check if more lazy pages were added while prewarming
         local hasMore = false
         for _, p in ipairs(self.pages) do
@@ -7051,9 +6734,7 @@ function UI:PrewarmLazyPages(budgetMs, onDone)
 end
 
 function UI:_schedulePrewarm()
-    if self._destroyed or self._prewarmScheduled or not self._autoPrewarm then
-        return
-    end
+    if self._destroyed or self._prewarmScheduled or not self._autoPrewarm then return end
     self._prewarmScheduled = true
     -- Yield one frame so synchronous addPage() calls finish first (instant First Paint!),
     -- then gradually build remaining lazy pages in the background without blocking input.
@@ -7110,9 +6791,7 @@ function UI:PreloadAssetsAsync(assetMap, onDone, timeoutSeconds)
             resolveAssetAsync(entry.key, entry.url, nil, nil, function(uri)
                 if uri then loaded += 1 else failed += 1 end
                 remaining -= 1
-                if remaining <= 0 then
-                    finalize(false)
-                end
+                if remaining <= 0 then finalize(false) end
             end)
         end
         while not finished and remaining > 0 and not self._destroyed do
@@ -7122,9 +6801,7 @@ function UI:PreloadAssetsAsync(assetMap, onDone, timeoutSeconds)
             end
             task.wait(0.05)
         end
-        if remaining <= 0 and not finished then
-            finalize(false)
-        end
+        if remaining <= 0 and not finished then finalize(false) end
     end)
     return true
 end
@@ -7138,14 +6815,10 @@ end
 -- [OPT:UX] Apply a built-in theme preset name or custom table via O(K) _themeBuckets.
 function UI:ChangeTheme(nameOrTable)
     local target = nameOrTable
-    if type(nameOrTable) == "string" then
-        target = THEME_PRESETS[nameOrTable:lower()]
-    end
+    if type(nameOrTable) == "string" then target = THEME_PRESETS[nameOrTable:lower()] end
     if type(target) ~= "table" then return false, "Unknown theme" end
     for k, color in pairs(target) do
-        if VALID_THEME_KEYS[k] and typeof(color) == "Color3" then
-            self:setTheme(k, color)
-        end
+        if VALID_THEME_KEYS[k] and typeof(color) == "Color3" then self:setTheme(k, color) end
     end
     return true
 end
@@ -7155,17 +6828,13 @@ function UI:RegisterTranslations(tables)
     if type(tables) ~= "table" then return self end
     self._translations = self._translations or {}
     for localeId, dict in pairs(tables) do
-        if type(dict) == "table" then
-            self._translations[localeId] = dict
-        end
+        if type(dict) == "table" then self._translations[localeId] = dict end
     end
     return self
 end
 
 function UI:SetTranslator(fn)
-    if type(fn) == "function" or fn == nil then
-        self._translator = fn
-    end
+    if type(fn) == "function" or fn == nil then self._translator = fn end
     return self
 end
 
@@ -7191,7 +6860,7 @@ function UI:ToggleMinimise()
     self._minimised = not self._minimised
     if self._minimised then
         self._maximised = false
-        if self._maxBtn then self._maxBtn.Text = "□" end
+        if self._maxBtn then self._maxBtn.Text = "" end
         self._preMinSize = self._main.Size
         self._preMinPos = self._main.Position
         self._main.ClipsDescendants = true
@@ -7226,13 +6895,13 @@ function UI:ToggleMaximise()
         local targetH = math.clamp(math.floor(vp.Y * 0.84), math.min(428, math.floor(vp.Y - 16)), math.floor(vp.Y - 8))
         local targetX = math.max(0, math.floor((vp.X - targetW) * 0.5))
         local targetY = math.max(0, math.floor((vp.Y - targetH) * 0.5))
-        if self._maxBtn then self._maxBtn.Text = "❐" end
+        if self._maxBtn then self._maxBtn.Text = "" end
         tween(self._main, 0.2, {
             Size = UDim2.new(0, targetW, 0, targetH),
             Position = UDim2.new(0, targetX, 0, targetY),
         })
     else
-        if self._maxBtn then self._maxBtn.Text = "□" end
+        if self._maxBtn then self._maxBtn.Text = "" end
         tween(self._main, 0.2, {
             Size = self._restoreSize or UDim2.new(0, 511, 0, 428),
             Position = self._restorePos or self._expandedPosition,
@@ -7269,9 +6938,7 @@ function UI:CloseSettings()
             end
         end)
     end
-    if self.focusedPage and self.focusedPage.container then
-        self.focusedPage.container.Visible = true
-    end
+    if self.focusedPage and self.focusedPage.container then self.focusedPage.container.Visible = true end
     return true
 end
 
@@ -7321,7 +6988,7 @@ function UI:OpenSettings()
 
         self:BeginBatch()
         local headerSec = overlayPage:addSection({ title = "Client Settings (Overlay)", collapsible = false })
-        headerSec:addButton("← Back to Current Tab", function() self:CloseSettings() end)
+        headerSec:addButton("< Back to Current Tab", function() self:CloseSettings() end)
 
         local perfSec = overlayPage:addSection({ title = "Performance", collapsible = true })
         perfSec:addToggle("Low GPU Mode (Hide Glow)", self._lowGpu == true, function(s) self:SetLowGpu(s) end)
@@ -7408,9 +7075,7 @@ function UI:OpenSettings()
         content.CanvasSize = UDim2.new(0, 0, 0, list.AbsoluteContentSize.Y + 12)
     end
 
-    if self.focusedPage and self.focusedPage.container then
-        self.focusedPage.container.Visible = false
-    end
+    if self.focusedPage and self.focusedPage.container then self.focusedPage.container.Visible = false end
     if self._settingsOverlayPage then
         for _, sec in ipairs(self._settingsOverlayPage.sections) do
             if sec.outer then
@@ -7456,9 +7121,7 @@ function UI:FilterCurrentPage(query)
     local function matchesAll(haystack)
         if #tokens == 0 then return true end
         for i = 1, #tokens do
-            if not haystack:find(tokens[i], 1, true) then
-                return false
-            end
+            if not haystack:find(tokens[i], 1, true) then return false end
         end
         return true
     end
@@ -7495,9 +7158,7 @@ function UI:FilterCurrentPage(query)
         end
         if page == activePage then activeHits = controlHits + (pageHit and 1 or 0) end
         local totalPageMatch = (#tokens == 0) or pageHit or (controlHits > 0)
-        if totalPageMatch and not firstMatchingPage then
-            firstMatchingPage = page
-        end
+        if totalPageMatch and not firstMatchingPage then firstMatchingPage = page end
         if page.button and not self._settingsOverlayOpen then
             if #tokens == 0 then
                 page.button.Visible = not page._parentPage or (page._parentPage._subExpanded ~= false)
@@ -7554,9 +7215,7 @@ function UI:CreateTag(options)
     })
     create("UICorner", tag, { CornerRadius = UDim.new(0, 4) })
     self:_bindTheme(tag, "TextColor3", "TextColor")
-    if not options.color then
-        self:_bindTheme(tag, "BackgroundColor3", "LightContrast")
-    end
+    if not options.color then self:_bindTheme(tag, "BackgroundColor3", "LightContrast") end
     local handle = { Instance = tag }
     function handle:SetText(nextText) tag.Text = "  " .. tostring(nextText or "") .. "  "; return self end
     function handle:SetColor(nextColor) tag.BackgroundColor3 = nextColor; return self end
@@ -7868,21 +7527,16 @@ function UI:ResetDefaults()
     local count = 0
     for _, handle in pairs(self._controls) do
         if handle and not handle._destroyed and handle._defaultValue ~= nil and type(handle.Set) == "function" then
-            if pcall(function() handle:Set(handle._defaultValue, false) end) then
-                count += 1
-            end
+            if pcall(function() handle:Set(handle._defaultValue, false) end) then count += 1 end
         end
     end
     for _, page in ipairs(self.pages) do
         for _, sec in ipairs(page.sections) do
-            if sec._collapsible and sec._collapsed then
-                sec:SetCollapsed(false)
-            end
+            if sec._collapsible and sec._collapsed then sec:SetCollapsed(false) end
         end
     end
     return true, count
 end
-
 
 -- [OPT:UX][OPT:CPU] Compact draggable FPS / Ping / Time floating status pill.
 -- Updates text only once per 0.5s; disconnects Heartbeat immediately when hidden or destroyed.
@@ -7895,9 +7549,7 @@ function UI:SetStatusBar(enabled)
             self._connections[self._statusBarConn] = nil
             self._statusBarConn = nil
         end
-        if self._statusBar and self._statusBar.Parent then
-            self._statusBar.Visible = false
-        end
+        if self._statusBar and self._statusBar.Parent then self._statusBar.Visible = false end
         return false
     end
 
@@ -7918,10 +7570,7 @@ function UI:SetStatusBar(enabled)
         self:_bindTheme(pill, "BackgroundColor3", "DarkContrast")
         self:_bindTheme(stroke, "Color", "LightContrast")
 
-        create("UIPadding", pill, {
-            PaddingLeft = UDim.new(0, 12),
-            PaddingRight = UDim.new(0, 12),
-        })
+        create("UIPadding", pill, { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12) })
         create("UIListLayout", pill, {
             FillDirection = Enum.FillDirection.Horizontal,
             VerticalAlignment = Enum.VerticalAlignment.Center,
@@ -8037,9 +7686,7 @@ function UI:SetStatusBar(enabled)
                         or ping <= 160 and SEMANTIC.Warn
                         or SEMANTIC.Danger
                 end
-                if self._statusTimeLbl then
-                    self._statusTimeLbl.Text = os.date("%H:%M:%S")
-                end
+                if self._statusTimeLbl then self._statusTimeLbl.Text = os.date("%H:%M:%S") end
             end
         end)
     end
@@ -8211,9 +7858,7 @@ function Venyx.new(options)
         globalEnv._venyxTeardownEvent = td
         self._teardownConn = td.Event:Connect(function()
             self:Destroy()
-            if globalEnv._venyxTeardownEvent == td then
-                globalEnv._venyxTeardownEvent = nil
-            end
+            if globalEnv._venyxTeardownEvent == td then globalEnv._venyxTeardownEvent = nil end
             pcall(function() td:Destroy() end)
         end)
     end
@@ -8323,10 +7968,7 @@ function Venyx.new(options)
         ScrollBarThickness = 0,
         ZIndex = 4,
     })
-    create("UIListLayout", nav, {
-        SortOrder = Enum.SortOrder.LayoutOrder,
-        Padding = UDim.new(0, 10),
-    })
+    create("UIListLayout", nav, { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 10) })
     self._nav = nav
 
     local topbar = create("ImageLabel", main, {
@@ -8356,9 +7998,7 @@ function Venyx.new(options)
     local subtitleStr = options.subtitle ~= nil and tostring(options.subtitle) or "FastBoot 3.1.0"
     local authorStr = options.author ~= nil and tostring(options.author) or "by Venyx Modded"
     local metaText = subtitleStr
-    if authorStr ~= "" then
-        metaText = (metaText ~= "" and (metaText .. "  •  ") or "") .. authorStr
-    end
+    if authorStr ~= "" then metaText = (metaText ~= "" and (metaText .. "  •  ") or "") .. authorStr end
     local subLabel = makeText(topbar, metaText, 10, self.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
     subLabel.Name = "Subtitle"
     subLabel.Position = UDim2.new(0, 12, 0, 27)
@@ -8409,22 +8049,43 @@ function Venyx.new(options)
     })
     create("UICorner", settingsBtn, { CornerRadius = UDim.new(0, 4) })
     self:_bindTheme(settingsBtn, "BackgroundColor3", "LightContrast")
-    local settingsIcon = create("ImageLabel", settingsBtn, {
-        Name = "Icon",
+    -- Pure Frame 3-bar menu icon (no external rbxassetid required)
+    local settingsIcon = create("Frame", settingsBtn, {
+        Name = "MenuBars",
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
-        Size = UDim2.new(0, 14, 0, 14),
+        Size = UDim2.new(0, 12, 0, 10),
         BackgroundTransparency = 1,
-        Image = resolveNamedIcon("settings"),
-        ImageColor3 = self.Theme.TextColor,
-        ScaleType = Enum.ScaleType.Fit,
         ZIndex = 10,
     })
-    self:_bindTheme(settingsIcon, "ImageColor3", "TextColor")
+    for barIdx, yPos in ipairs({ 0, 4, 8 }) do
+        local bar = create("Frame", settingsIcon, {
+            Name = "Bar" .. barIdx,
+            BackgroundColor3 = self.Theme.TextColor,
+            BackgroundTransparency = 0.15,
+            BorderSizePixel = 0,
+            Position = UDim2.new(0, 0, 0, yPos),
+            Size = UDim2.new(1, 0, 0, 2),
+            ZIndex = 10,
+        })
+        create("UICorner", bar, { CornerRadius = UDim.new(1, 0) })
+        self:_bindTheme(bar, "BackgroundColor3", "TextColor")
+    end
     self._settingsIcon = settingsIcon
-    local minBtn = makeTopBtn("MinimiseBtn", "–", -60, 13)
-    local maxBtn = makeTopBtn("MaximiseBtn", "□", -34, 11)
-    local closeBtn = makeTopBtn("CloseBtn", "×", -8, 14)
+    local minBtn = makeTopBtn("MinimiseBtn", "-", -60, 14)
+    local maxBtn = makeTopBtn("MaximiseBtn", "", -34, 11)
+    local maxBox = create("Frame", maxBtn, {
+        Name = "MaxBox",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.new(0, 9, 0, 9),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ZIndex = 10,
+    })
+    local maxStroke = create("UIStroke", maxBox, { Thickness = 1.2, Color = self.Theme.TextColor, Transparency = 0.2 })
+    self:_bindTheme(maxStroke, "Color", "TextColor")
+    local closeBtn = makeTopBtn("CloseBtn", "X", -8, 12)
     self._maxBtn = maxBtn
 
     self:_connect(settingsBtn.Activated, function() self:OpenSettings() end)
@@ -8612,12 +8273,8 @@ function Venyx.new(options)
         end
     end)
 
-    if options.theme then
-        self:ChangeTheme(options.theme)
-    end
-    if options.profile ~= nil then
-        self:SetProfile(options.profile)
-    end
+    if options.theme then self:ChangeTheme(options.theme) end
+    if options.profile ~= nil then self:SetProfile(options.profile) end
     -- [OPT:FIX] ReopenVenyx is an ImageButton; set text on child TextLabel (_reopenLabel), never on ImageButton.
     if options.showName and self._reopenLabel then
         local labelStr = options.showIconOnly and "" or tostring(options.showName)
@@ -8635,9 +8292,7 @@ function Venyx.new(options)
         end)
     end
     self._statusBarName = options.showName or options.statusBarName or title
-    if options.statusBar ~= false then
-        self:SetStatusBar(true)
-    end
+    if options.statusBar ~= false then self:SetStatusBar(true) end
     self:EnableMobileSupport(self._mobileEnabled)
     if options.loadingScreen then
         local lsOpts = type(options.loadingScreen) == "table" and options.loadingScreen or {}
@@ -8646,7 +8301,6 @@ function Venyx.new(options)
     end
     return self
 end
-
 
 -- [OPT:UX] Sleek Classic-Venyx Loading Screen with smooth fade/scale & progress bar.
 function UI:ShowLoadingScreen(options)
@@ -8770,13 +8424,9 @@ function UI:ShowLoadingScreen(options)
             uiSelf._main.Visible = true
         end
         task.delay(0.3, function()
-            if backdrop and backdrop.Parent then
-                backdrop:Destroy()
-            end
+            if backdrop and backdrop.Parent then backdrop:Destroy() end
         end)
-        if type(options.onComplete) == "function" then
-            safeCall(options.onComplete)
-        end
+        if type(options.onComplete) == "function" then safeCall(options.onComplete) end
     end
 
     if options.autoClose ~= false then
@@ -8803,7 +8453,7 @@ UI.AddPage = UI.addPage
 function UI:addHomeTab(options)
     options = type(options) == "table" and options or {}
     local title = tostring(options.title or "Home")
-    local page = self:addPage({ title = title, icon = options.icon or "rbxassetid://5012544693" })
+    local page = self:addPage({ title = title, icon = nil })
     page._isHomeTab = true
 
     local localPlayer = Players.LocalPlayer
@@ -9115,7 +8765,6 @@ Venyx.API = {
     "reorderPageButtons", "setOrderPos", "getModule", "updateButton", "updateToggle",
     "updateTextbox", "updateKeybind", "updateColorPicker", "updateSlider", "updateDropdown",
 }
-
 
 UI.addPageClassic = UI.addPage
 Page.addSectionClassic = Page.addSection
