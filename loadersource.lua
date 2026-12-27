@@ -1,12 +1,13 @@
--- Venyx Modded — loadersource.lua (5-File Modular Loader)
--- Repo layout: core.lua, virtual.lua, extra.lua, service.lua, loadersource.lua
--- Usage:
---   local Venyx = loadstring(game:HttpGet(BASE_URL .. "loadersource.lua"))()()          -- Full (all 5 modules)
---   local Venyx = loadstring(game:HttpGet(BASE_URL .. "loadersource.lua"))()("light")   -- Core only (lightweight)
+-- Venyx Modded — loadersource.lua (True Lazy-Loading 5-File Loader)
+-- Only fetches core.lua on startup!
+-- virtual.lua, extra.lua, and service.lua are downloaded on demand the first time a script calls them.
+--
+-- Usage (GitHub):
+--   local Venyx = loadstring(game:HttpGet("https://raw.githubusercontent.com/Skibidi-beep232/venyxmoded/refs/heads/main/loadersource.lua"))()
 
 local BASE_URL = "https://raw.githubusercontent.com/Skibidi-beep232/venyxmoded/refs/heads/main/"
-local CACHE_VERSION = "3.4.0"
-local CACHE_DIR = "VenyxFastBootLab"
+local CACHE_VERSION = "3.4.1"
+local CACHE_DIR = "wuanyx hub "
 
 local function ensureCacheDir()
     if makefolder and isfolder and not isfolder(CACHE_DIR) then
@@ -34,7 +35,6 @@ local function fetchModule(fileName)
     local cachePath = CACHE_DIR .. "/" .. CACHE_VERSION .. "_" .. fileName
     local lastGoodPath = CACHE_DIR .. "/last_good_" .. fileName
 
-    -- 1. Try fresh remote fetch with cache-buster
     local url = BASE_URL .. fileName .. "?t=" .. tostring(os.time())
     local okHttp, body = pcall(function()
         return game:HttpGet(url)
@@ -52,7 +52,6 @@ local function fetchModule(fileName)
         end
     end
 
-    -- 2. Fallback: versioned cache -> last good cache
     if isfile and readfile then
         for _, path in ipairs({ cachePath, lastGoodPath }) do
             if isfile(path) then
@@ -72,26 +71,103 @@ end
 local function loadVenyx(mode)
     local Venyx = fetchModule("core.lua")
     local ctx = Venyx._ctx
+    local loaded = {}
 
-    if mode ~= "light" and mode ~= "core" then
-        local modules = { "service.lua", "virtual.lua", "extra.lua" }
-        for _, fileName in ipairs(modules) do
-            local installer = fetchModule(fileName)
-            if type(installer) == "function" then
-                installer(Venyx, ctx)
+    local function ensureModule(fileName)
+        if loaded[fileName] then return true end
+        loaded[fileName] = true
+        local installer = fetchModule(fileName)
+        if type(installer) == "function" then
+            installer(Venyx, ctx)
+        end
+        if type(Venyx._applyGuards) == "function" then
+            Venyx._applyGuards()
+        end
+        return true
+    end
+
+    -- 1. Lazy hook for virtual.lua (loaded only when virtualized = true is used)
+    local virtStub
+    virtStub = function(...)
+        ensureModule("virtual.lua")
+        if type(Venyx._installVirtual) == "function" and Venyx._installVirtual ~= virtStub then
+            return Venyx._installVirtual(...)
+        end
+    end
+    Venyx._installVirtual = virtStub
+
+    -- 2. Lazy stubs for extra.lua (extended Section controls + uppercase Add* aliases)
+    local EXTRA_METHODS = {
+        "addColorPicker", "AddColorPicker",
+        "addConsole", "AddConsole",
+        "addVirtualList", "AddVirtualList",
+        "addProgressBar", "AddProgressBar",
+        "addRangeSlider", "AddRangeSlider",
+        "addSegmentedControl", "AddSegmentedControl",
+        "addStepper", "AddStepper",
+        "addXYPad", "AddXYPad",
+        "addRadioGroup", "AddRadioGroup",
+        "addNumberInput", "AddNumberInput",
+        "addStat", "AddStat",
+        "addBadge", "AddBadge",
+        "addPlayerPicker", "AddPlayerPicker",
+        "addHoldButton", "AddHoldButton",
+    }
+
+    local Section = ctx and ctx.Section
+    if Section then
+        for _, name in ipairs(EXTRA_METHODS) do
+            if type(Section[name]) ~= "function" then
+                local stub
+                stub = function(self, ...)
+                    ensureModule("extra.lua")
+                    if type(Section[name]) == "function" and Section[name] ~= stub then
+                        return Section[name](self, ...)
+                    end
+                end
+                Section[name] = stub
             end
         end
     end
 
-    -- Wrap all add* and Add* methods registered across every loaded module
-    if type(Venyx._applyGuards) == "function" then
-        Venyx._applyGuards()
+    -- 3. Lazy stubs for service.lua (UI dialogs, config, perf, theme, settings, home tab)
+    local SERVICE_METHODS = {
+        "EnableMobileSupport", "toggle", "Notify", "Confirm",
+        "SetState", "GetState", "OnStateChanged",
+        "ExportConfig", "ImportConfig", "SaveConfig", "SaveConfigDebounced", "LoadConfig",
+        "Destroy", "SetLowGpu", "SetReducedMotion", "SetPerformanceMode", "GetPerformanceMode",
+        "GetErrors", "ClearErrors", "BeginBatch", "EndBatch", "SetAutoSleep",
+        "BuildChunked", "PrewarmLazyPages", "PreloadAssetsAsync", "MeasureText",
+        "ChangeTheme", "RegisterTranslations", "SetTranslator", "SetLocale", "Translate",
+        "ToggleMinimise", "ToggleMaximise", "CloseSettings", "OpenSettings",
+        "FilterCurrentPage", "CreateTag", "SetProfile", "Toast", "Popup",
+        "GetConfigPath", "ListConfigs", "DeleteConfig", "ResetDefaults",
+        "SetStatusBar", "GetPerfStats", "ShowLoadingScreen", "addHomeTab", "CreateHomeTab",
+    }
+
+    local UI = ctx and ctx.UI
+    if UI then
+        for _, name in ipairs(SERVICE_METHODS) do
+            if type(UI[name]) ~= "function" then
+                local stub
+                stub = function(self, ...)
+                    ensureModule("service.lua")
+                    if type(UI[name]) == "function" and UI[name] ~= stub then
+                        return UI[name](self, ...)
+                    end
+                end
+                UI[name] = stub
+            end
+        end
+    end
+
+    if mode == "full" then
+        ensureModule("service.lua")
+        ensureModule("virtual.lua")
+        ensureModule("extra.lua")
     end
 
     return Venyx
 end
 
--- Return loader function so callers can do: loadVenyx() or loadVenyx("light")
--- When invoked via loadstring(...)() without arguments, callers typically expect Venyx directly;
--- uncomment the line below if you prefer instant full load with no extra () call:
 return loadVenyx()
