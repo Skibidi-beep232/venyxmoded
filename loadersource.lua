@@ -9321,10 +9321,19 @@ function UI:ShowKeySystem(options)
     local remember = options.remember ~= false
     local saveFolder = tostring(options.folder or self._configFolder or "VenyxFastBootLab")
     local saveFile = saveFolder .. "/" .. tostring(options.fileName or "saved_key.txt")
-    local dismissable = options.dismissable == true
     local revealMain = options.revealMain ~= false
+    local toggleKey = options.toggleKey or Enum.KeyCode.RightShift
+    local showTogglePill = options.showToggleButton ~= false
     local onSuccess = type(options.onSuccess) == "function" and options.onSuccess or nil
     local onFail = type(options.onFail) == "function" and options.onFail or nil
+
+    -- Pure Black & White Monochrome Palette (no outlines, no icons)
+    local MONO_BG = Color3.fromRGB(16, 16, 16)
+    local MONO_SURFACE = Color3.fromRGB(28, 28, 28)
+    local MONO_SURFACE_HOVER = Color3.fromRGB(40, 40, 40)
+    local MONO_WHITE = Color3.fromRGB(255, 255, 255)
+    local MONO_TEXT_MUTED = Color3.fromRGB(165, 165, 165)
+    local MONO_BLACK = Color3.fromRGB(14, 14, 14)
 
     local function trim(str)
         return (tostring(str or ""):gsub("^%s+", ""):gsub("%s+$", ""))
@@ -9333,23 +9342,19 @@ function UI:ShowKeySystem(options)
     local function checkKey(rawKey)
         local k = trim(rawKey)
         if k == "" then return false, "Please enter a key first." end
-
         if validator then
             local ok, res, msg = pcall(validator, k)
             if ok and res == true then return true, msg or "Key verified!" end
             return false, msg or "Invalid key."
         end
-
         if fixedKey and trim(fixedKey) ~= "" and trim(fixedKey) == k then
             return true, "Key verified!"
         end
-
         if staticKeys then
             for _, item in ipairs(staticKeys) do
                 if trim(item) == k then return true, "Key verified!" end
             end
         end
-
         if type(keyUrl) == "string" and keyUrl ~= "" then
             local sep = keyUrl:find("?", 1, true) and "&" or "?"
             local okHttp, body = pcall(function()
@@ -9358,14 +9363,12 @@ function UI:ShowKeySystem(options)
             if not okHttp or type(body) ~= "string" then
                 return false, "Could not reach key server."
             end
-            local bodyTrim = trim(body)
-            if bodyTrim == k then return true, "Key verified!" end
+            if trim(body) == k then return true, "Key verified!" end
             for line in body:gmatch("[^\r\n]+") do
                 if trim(line) == k then return true, "Key verified!" end
             end
             return false, "Key not found on server."
         end
-
         if (not fixedKey or trim(fixedKey) == "") and not staticKeys and (not keyUrl or keyUrl == "") and not validator then
             return false, "No key validator configured."
         end
@@ -9400,21 +9403,18 @@ function UI:ShowKeySystem(options)
         if onSuccess then safeCall(onSuccess, verifiedKey) end
     end
 
-    -- Auto-verify remembered key so returning users skip the popup seamlessly
+    -- Auto-verify remembered key
     local saved = readKeyFromDisk()
-    if saved then
-        local okAuto = checkKey(saved)
-        if okAuto then
-            unlock(saved)
-            return { Verified = true, Key = saved, Auto = true }
-        end
+    if saved and checkKey(saved) then
+        unlock(saved)
+        return { Verified = true, Key = saved, Auto = true }
     end
 
-    -- Backdrop
+    -- Root container (transparent so user can still interact with game when minimized/dragged)
     self._overlays = self._overlays or {}
     local backdrop = create("Frame", self._gui, {
         Name = "VenyxKeySystemBackdrop",
-        Active = true,
+        Active = false,
         BackgroundColor3 = Color3.new(0, 0, 0),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
@@ -9423,102 +9423,89 @@ function UI:ShowKeySystem(options)
     })
     self._overlays[backdrop] = true
 
-    -- Main Obsidian Card
-    local card = create("ImageLabel", backdrop, {
+    -- Compact Toggle Pill (shown when popup is hidden)
+    local reopenPill
+    if showTogglePill then
+        reopenPill = create("TextButton", self._gui, {
+            Name = "VenyxKeyTogglePill",
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.new(0, 16, 1, -16),
+            Size = UDim2.new(0, 74, 0, 30),
+            BackgroundColor3 = MONO_BG,
+            BorderSizePixel = 0,
+            AutoButtonColor = false,
+            Font = Enum.Font.GothamBold,
+            Text = "KEY",
+            TextColor3 = MONO_WHITE,
+            TextSize = 11,
+            Visible = false,
+            ZIndex = 95,
+        })
+        create("UICorner", reopenPill, { CornerRadius = UDim.new(0, 8) })
+        self._overlays[reopenPill] = true
+    end
+
+    -- Main Monochrome Card (borderless, icon-free, draggable)
+    local card = create("Frame", backdrop, {
         Name = "KeyCard",
         Active = true,
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
-        Size = UDim2.new(0, 390, 0, 214),
-        BackgroundTransparency = 1,
+        Size = UDim2.new(0, 368, 0, 204),
+        BackgroundColor3 = MONO_BG,
         BorderSizePixel = 0,
-        Image = CLASSIC_ASSETS.Main,
-        ImageColor3 = self.Theme.Background,
-        ScaleType = Enum.ScaleType.Slice,
-        SliceCenter = CLASSIC_PANEL_SLICE,
         ZIndex = 91,
     })
-    self:_bindTheme(card, "ImageColor3", "Background")
-    local cardScale = create("UIScale", card, { Scale = 0.88 })
-    local cardStroke = create("UIStroke", card, {
-        Color = self.Theme.ModernAccent,
-        Thickness = 1,
-        Transparency = 0.68,
-        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-    })
-    self:_bindTheme(cardStroke, "Color", "ModernAccent")
+    create("UICorner", card, { CornerRadius = UDim.new(0, 10) })
+    local cardScale = create("UIScale", card, { Scale = 0.9 })
 
-    -- Top Modern Blue Accent Strip
-    local accentBar = create("Frame", card, {
-        Name = "AccentBar",
-        BackgroundColor3 = self.Theme.ModernAccent,
-        BorderSizePixel = 0,
-        Position = UDim2.new(0, 16, 0, 0),
-        Size = UDim2.new(1, -32, 0, 2),
-        ZIndex = 92,
-    })
-    self:_bindTheme(accentBar, "BackgroundColor3", "ModernAccent")
-
-    -- Header (Lock badge + Title + Subtitle)
-    local lockBox = create("Frame", card, {
-        BackgroundColor3 = self.Theme.DarkContrast,
-        BorderSizePixel = 0,
-        Position = UDim2.new(0, 18, 0, 18),
-        Size = UDim2.new(0, 36, 0, 36),
-        ZIndex = 92,
-    })
-    create("UICorner", lockBox, { CornerRadius = UDim.new(0, 8) })
-    local lockStroke = create("UIStroke", lockBox, {
-        Color = self.Theme.ModernAccent,
-        Thickness = 1,
-        Transparency = 0.55,
-    })
-    -- Pure-Frame geometric padlock icon
-    local shackle = create("Frame", lockBox, {
-        AnchorPoint = Vector2.new(0.5, 0),
-        Position = UDim2.new(0.5, 0, 0, 8),
-        Size = UDim2.new(0, 12, 0, 11),
+    -- Clean drag header (no icon, no outline)
+    local dragBar = create("Frame", card, {
+        Name = "DragHeader",
+        Active = true,
         BackgroundTransparency = 1,
-        ZIndex = 93,
+        Position = UDim2.new(0, 0, 0, 0),
+        Size = UDim2.new(1, 0, 0, 62),
+        ZIndex = 92,
     })
-    create("UICorner", shackle, { CornerRadius = UDim.new(1, 0) })
-    create("UIStroke", shackle, { Color = self.Theme.ModernAccent, Thickness = 2 })
-    local lockBody = create("Frame", lockBox, {
-        AnchorPoint = Vector2.new(0.5, 1),
-        Position = UDim2.new(0.5, 0, 1, -8),
-        Size = UDim2.new(0, 16, 0, 12),
-        BackgroundColor3 = self.Theme.ModernAccent,
+
+    local titleLbl = makeText(dragBar, title, 15, MONO_WHITE, Enum.Font.GothamBold, Enum.TextXAlignment.Left)
+    titleLbl.Position = UDim2.new(0, 20, 0, 18)
+    titleLbl.Size = UDim2.new(1, -66, 0, 20)
+    titleLbl.ZIndex = 93
+
+    local subLbl = makeText(dragBar, subtitle, 11, MONO_TEXT_MUTED, Enum.Font.Gotham, Enum.TextXAlignment.Left)
+    subLbl.Position = UDim2.new(0, 20, 0, 39)
+    subLbl.Size = UDim2.new(1, -40, 0, 16)
+    subLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    subLbl.ZIndex = 93
+
+    -- Toggle (hide) button top-right
+    local hideBtn = create("TextButton", card, {
+        Name = "HideKeyPopup",
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -14, 0, 14),
+        Size = UDim2.new(0, 26, 0, 26),
+        BackgroundColor3 = MONO_SURFACE,
         BorderSizePixel = 0,
+        AutoButtonColor = false,
+        Font = Enum.Font.GothamBold,
+        Text = "-",
+        TextColor3 = MONO_WHITE,
+        TextSize = 14,
         ZIndex = 94,
     })
-    create("UICorner", lockBody, { CornerRadius = UDim.new(0, 3) })
+    create("UICorner", hideBtn, { CornerRadius = UDim.new(0, 6) })
 
-    local titleLbl = makeText(card, title, 14, self.Theme.TextColor, Enum.Font.GothamBold, Enum.TextXAlignment.Left)
-    titleLbl.Position = UDim2.new(0, 64, 0, 19)
-    titleLbl.Size = UDim2.new(1, -108, 0, 18)
-    titleLbl.ZIndex = 92
-
-    local subLbl = makeText(card, subtitle, 11, self.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
-    subLbl.Position = UDim2.new(0, 64, 0, 38)
-    subLbl.Size = UDim2.new(1, -82, 0, 16)
-    subLbl.TextTransparency = 0.35
-    subLbl.TextTruncate = Enum.TextTruncate.AtEnd
-    subLbl.ZIndex = 92
-
-    -- Key Input Pill
+    -- Key Input Pill (borderless)
     local inputWrap = create("Frame", card, {
-        BackgroundColor3 = self.Theme.DarkContrast,
+        BackgroundColor3 = MONO_SURFACE,
         BorderSizePixel = 0,
-        Position = UDim2.new(0, 18, 0, 76),
-        Size = UDim2.new(1, -36, 0, 38),
+        Position = UDim2.new(0, 20, 0, 72),
+        Size = UDim2.new(1, -40, 0, 38),
         ZIndex = 92,
     })
-    create("UICorner", inputWrap, { CornerRadius = UDim.new(0, 6) })
-    local inputStroke = create("UIStroke", inputWrap, {
-        Color = self.Theme.LightContrast,
-        Thickness = 1,
-        Transparency = 0.25,
-    })
+    create("UICorner", inputWrap, { CornerRadius = UDim.new(0, 7) })
 
     local keyBox = create("TextBox", inputWrap, {
         Name = "KeyInput",
@@ -9528,30 +9515,30 @@ function UI:ShowKeySystem(options)
         ClearTextOnFocus = false,
         Font = Enum.Font.Gotham,
         PlaceholderText = "Paste your key here...",
-        PlaceholderColor3 = Color3.fromRGB(140, 148, 165),
+        PlaceholderColor3 = Color3.fromRGB(115, 115, 115),
         Text = "",
-        TextColor3 = self.Theme.TextColor,
+        TextColor3 = MONO_WHITE,
         TextSize = 12,
         TextXAlignment = Enum.TextXAlignment.Left,
         ZIndex = 93,
     })
 
-    -- Inline Status Line
-    local statusLbl = makeText(card, "Waiting for key...", 11, Color3.fromRGB(160, 168, 184), Enum.Font.Gotham, Enum.TextXAlignment.Left)
-    statusLbl.Position = UDim2.new(0, 20, 0, 122)
-    statusLbl.Size = UDim2.new(1, -40, 0, 16)
+    -- Inline Status Text
+    local statusLbl = makeText(card, "Waiting for key...", 11, MONO_TEXT_MUTED, Enum.Font.Gotham, Enum.TextXAlignment.Left)
+    statusLbl.Position = UDim2.new(0, 22, 0, 117)
+    statusLbl.Size = UDim2.new(1, -44, 0, 16)
     statusLbl.ZIndex = 92
 
     local function setStatus(msg, color)
         statusLbl.Text = tostring(msg or "")
-        if color then tween(statusLbl, 0.16, { TextColor3 = color }, nil, nil, self) end
+        if color then tween(statusLbl, 0.14, { TextColor3 = color }, nil, nil, self) end
     end
 
-    -- Buttons Row: Get Key (Left) | Confirm (Right)
+    -- Buttons Row: Get Key (Dark Grey) | Confirm (Pure White / Black Text)
     local btnRow = create("Frame", card, {
         BackgroundTransparency = 1,
-        Position = UDim2.new(0, 18, 1, -56),
-        Size = UDim2.new(1, -36, 0, 36),
+        Position = UDim2.new(0, 20, 1, -54),
+        Size = UDim2.new(1, -40, 0, 36),
         ZIndex = 92,
     })
 
@@ -9559,46 +9546,68 @@ function UI:ShowKeySystem(options)
         Name = "GetKeyButton",
         Position = UDim2.new(0, 0, 0, 0),
         Size = UDim2.new(0.47, 0, 1, 0),
-        BackgroundColor3 = self.Theme.DarkContrast,
+        BackgroundColor3 = MONO_SURFACE,
         BorderSizePixel = 0,
         AutoButtonColor = false,
         Font = Enum.Font.GothamSemibold,
         Text = "Get Key",
-        TextColor3 = self.Theme.TextColor,
+        TextColor3 = MONO_WHITE,
         TextSize = 12,
         ZIndex = 93,
     })
-    create("UICorner", getKeyBtn, { CornerRadius = UDim.new(0, 6) })
-    local getKeyStroke = create("UIStroke", getKeyBtn, {
-        Color = self.Theme.LightContrast,
-        Thickness = 1,
-        Transparency = 0.25,
-    })
+    create("UICorner", getKeyBtn, { CornerRadius = UDim.new(0, 7) })
 
     local confirmBtn = create("TextButton", btnRow, {
         Name = "ConfirmButton",
         AnchorPoint = Vector2.new(1, 0),
         Position = UDim2.new(1, 0, 0, 0),
         Size = UDim2.new(0.5, 0, 1, 0),
-        BackgroundColor3 = self.Theme.ModernAccent,
+        BackgroundColor3 = MONO_WHITE,
         BorderSizePixel = 0,
         AutoButtonColor = false,
         Font = Enum.Font.GothamBold,
         Text = "Confirm",
-        TextColor3 = Color3.fromRGB(255, 255, 255),
+        TextColor3 = MONO_BLACK,
         TextSize = 12,
         ZIndex = 93,
     })
-    create("UICorner", confirmBtn, { CornerRadius = UDim.new(0, 6) })
+    create("UICorner", confirmBtn, { CornerRadius = UDim.new(0, 7) })
 
     local closed = false
+    local visibleState = true
     local checking = false
 
-    local function closePopup(verifiedKey)
+    local function setPopupVisible(nextVis)
+        if closed then return end
+        visibleState = nextVis == true
+        if visibleState then
+            backdrop.Visible = true
+            card.Visible = true
+            if reopenPill then reopenPill.Visible = false end
+            tween(backdrop, 0.2, { BackgroundTransparency = 0.45 }, nil, nil, self)
+            tween(cardScale, 0.2, { Scale = 1 }, nil, nil, self)
+        else
+            tween(cardScale, 0.14, { Scale = 0.92 }, nil, nil, self)
+            tween(backdrop, 0.16, { BackgroundTransparency = 1 }, nil, nil, self)
+            task.delay(0.17, function()
+                if not closed and not visibleState then
+                    backdrop.Visible = false
+                    card.Visible = false
+                    if reopenPill then reopenPill.Visible = true end
+                end
+            end)
+        end
+    end
+
+    local function destroyPopup(verifiedKey)
         if closed then return end
         closed = true
         self._overlays[backdrop] = nil
-        tween(cardScale, 0.16, { Scale = 0.9 }, nil, nil, self)
+        if reopenPill then
+            self._overlays[reopenPill] = nil
+            if reopenPill.Parent then reopenPill:Destroy() end
+        end
+        tween(cardScale, 0.15, { Scale = 0.9 }, nil, nil, self)
         tween(backdrop, 0.18, { BackgroundTransparency = 1 }, nil, nil, self)
         task.delay(0.19, function()
             if backdrop and backdrop.Parent then backdrop:Destroy() end
@@ -9607,111 +9616,116 @@ function UI:ShowKeySystem(options)
     end
 
     local function shakeCard()
-        local basePos = UDim2.fromScale(0.5, 0.5)
+        local basePos = card.Position
         for _, ox in ipairs({ -8, 8, -5, 5, 0 }) do
             if closed or not card.Parent then break end
-            tween(card, 0.045, { Position = UDim2.new(0.5, ox, 0.5, 0) }, nil, nil, self)
-            task.wait(0.05)
+            tween(card, 0.04, { Position = UDim2.new(basePos.X.Scale, basePos.X.Offset + ox, basePos.Y.Scale, basePos.Y.Offset) }, nil, nil, self)
+            task.wait(0.045)
         end
         if not closed and card.Parent then card.Position = basePos end
     end
 
-    -- Optional Close button
-    if dismissable then
-        local closeBtn = create("TextButton", card, {
-            Name = "CloseKeyPopup",
-            AnchorPoint = Vector2.new(1, 0),
-            Position = UDim2.new(1, -14, 0, 14),
-            Size = UDim2.new(0, 24, 0, 24),
-            BackgroundColor3 = self.Theme.DarkContrast,
-            BorderSizePixel = 0,
-            AutoButtonColor = false,
-            Font = Enum.Font.GothamBold,
-            Text = "X",
-            TextColor3 = self.Theme.TextColor,
-            TextSize = 11,
-            ZIndex = 94,
-        })
-        create("UICorner", closeBtn, { CornerRadius = UDim.new(0, 5) })
-        self:_connect(closeBtn.Activated, function() closePopup(nil) end)
+    -- Smooth Dragging (Mouse + Touch)
+    local dragging = false
+    local dragStart, startPos
+    self:_connect(dragBar.InputBegan, function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = inp.Position
+            startPos = card.Position
+        end
+    end)
+    self:_connect(UserInputService.InputChanged, function(inp)
+        if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+            local delta = inp.Position - dragStart
+            card.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+    self:_connect(UserInputService.InputEnded, function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+
+    -- Toggle button / pill / keybind
+    self:_connect(hideBtn.Activated, function() setPopupVisible(false) end)
+    self:_connect(hideBtn.MouseEnter, function() tween(hideBtn, 0.12, { BackgroundColor3 = MONO_SURFACE_HOVER }, nil, nil, self) end)
+    self:_connect(hideBtn.MouseLeave, function() tween(hideBtn, 0.12, { BackgroundColor3 = MONO_SURFACE }, nil, nil, self) end)
+    if reopenPill then
+        self:_connect(reopenPill.Activated, function() setPopupVisible(true) end)
+    end
+    if typeof(toggleKey) == "EnumItem" then
+        self:_connect(UserInputService.InputBegan, function(inp, gp)
+            if gp or closed then return end
+            if inp.UserInputType == Enum.UserInputType.Keyboard and inp.KeyCode == toggleKey then
+                setPopupVisible(not visibleState)
+            end
+        end)
     end
 
-    -- Focus glow animation
+    -- Input focus surface feedback (no outline)
     self:_connect(keyBox.Focused, function()
-        tween(inputStroke, 0.16, { Color = self.Theme.ModernAccent, Transparency = 0 }, nil, nil, self)
+        tween(inputWrap, 0.14, { BackgroundColor3 = MONO_SURFACE_HOVER }, nil, nil, self)
     end)
     self:_connect(keyBox.FocusLost, function()
-        tween(inputStroke, 0.16, { Color = self.Theme.LightContrast, Transparency = 0.25 }, nil, nil, self)
+        tween(inputWrap, 0.14, { BackgroundColor3 = MONO_SURFACE }, nil, nil, self)
     end)
 
-    -- Hover animations
+    -- Button hover animations
     self:_connect(getKeyBtn.MouseEnter, function()
-        tween(getKeyBtn, 0.14, { BackgroundColor3 = self.Theme.LightContrast }, nil, nil, self)
-        tween(getKeyStroke, 0.14, { Color = self.Theme.ModernAccent, Transparency = 0.2 }, nil, nil, self)
+        tween(getKeyBtn, 0.12, { BackgroundColor3 = MONO_SURFACE_HOVER }, nil, nil, self)
     end)
     self:_connect(getKeyBtn.MouseLeave, function()
-        tween(getKeyBtn, 0.14, { BackgroundColor3 = self.Theme.DarkContrast }, nil, nil, self)
-        tween(getKeyStroke, 0.14, { Color = self.Theme.LightContrast, Transparency = 0.25 }, nil, nil, self)
+        tween(getKeyBtn, 0.12, { BackgroundColor3 = MONO_SURFACE }, nil, nil, self)
     end)
     self:_connect(confirmBtn.MouseEnter, function()
-        tween(confirmBtn, 0.14, { BackgroundTransparency = 0.12 }, nil, nil, self)
+        tween(confirmBtn, 0.12, { BackgroundTransparency = 0.15 }, nil, nil, self)
     end)
     self:_connect(confirmBtn.MouseLeave, function()
-        tween(confirmBtn, 0.14, { BackgroundTransparency = 0 }, nil, nil, self)
+        tween(confirmBtn, 0.12, { BackgroundTransparency = 0 }, nil, nil, self)
     end)
 
-    -- Get Key handler (copies link to clipboard)
+    -- Get Key handler
     self:_connect(getKeyBtn.Activated, function()
         getKeyBtn.TextSize = 13
-        tween(getKeyBtn, 0.16, { TextSize = 12 }, nil, nil, self)
+        tween(getKeyBtn, 0.14, { TextSize = 12 }, nil, nil, self)
         if type(getKeyUrl) ~= "string" or getKeyUrl == "" then
-            setStatus("No Get Key link configured.", SEMANTIC.Warn)
+            setStatus("No Get Key link configured.", MONO_TEXT_MUTED)
             return
         end
         local clipFn = (type(setclipboard) == "function" and setclipboard)
             or (type(toclipboard) == "function" and toclipboard)
         if clipFn then
             pcall(clipFn, getKeyUrl)
-            setStatus("Key link copied! Open it in your browser.", SEMANTIC.Success)
-            if self.Notify then
-                self:Notify({ title = "Link Copied", text = "Paste link in browser to get your key.", duration = 2.5 })
-            end
+            setStatus("Link copied! Open it in your browser.", MONO_WHITE)
         else
             keyBox.Text = getKeyUrl
-            setStatus("Copy link above to open in browser.", SEMANTIC.Info)
+            setStatus("Copy link above to open in browser.", MONO_WHITE)
         end
     end)
 
-    -- Confirm handler (validates key + animations)
+    -- Confirm handler
     local function submitKey()
         if checking or closed then return end
         checking = true
         confirmBtn.Text = "Checking..."
-        setStatus("Verifying key...", SEMANTIC.Info)
+        setStatus("Verifying key...", MONO_TEXT_MUTED)
         task.spawn(function()
             local ok, msg = checkKey(keyBox.Text)
             if closed then return end
             if ok then
                 local verified = trim(keyBox.Text)
                 saveKeyToDisk(verified)
-                confirmBtn.Text = "Verified!"
-                tween(confirmBtn, 0.18, { BackgroundColor3 = SEMANTIC.Success }, nil, nil, self)
-                tween(cardStroke, 0.18, { Color = SEMANTIC.Success, Transparency = 0.1 }, nil, nil, self)
-                setStatus(msg or "Key verified! Opening UI...", SEMANTIC.Success)
-                task.wait(0.45)
-                closePopup(verified)
+                confirmBtn.Text = "Verified"
+                setStatus(msg or "Key verified! Opening UI...", MONO_WHITE)
+                task.wait(0.38)
+                destroyPopup(verified)
             else
                 checking = false
                 confirmBtn.Text = "Confirm"
-                tween(inputStroke, 0.14, { Color = SEMANTIC.Danger, Transparency = 0 }, nil, nil, self)
-                setStatus(msg or "Invalid key.", SEMANTIC.Danger)
+                setStatus(msg or "Invalid key.", MONO_WHITE)
                 if onFail then safeCall(onFail, msg) end
                 shakeCard()
-                task.delay(0.8, function()
-                    if not closed and inputStroke and inputStroke.Parent then
-                        tween(inputStroke, 0.2, { Color = self.Theme.LightContrast, Transparency = 0.25 }, nil, nil, self)
-                    end
-                end)
             end
         end)
     end
@@ -9720,13 +9734,15 @@ function UI:ShowKeySystem(options)
         if enterPressed then submitKey() end
     end)
 
-    -- Opening pop-in animation
-    tween(backdrop, 0.22, { BackgroundTransparency = 0.45 }, nil, nil, self)
-    tween(cardScale, 0.24, { Scale = 1 }, nil, nil, self)
+    -- Opening animation
+    tween(backdrop, 0.2, { BackgroundTransparency = 0.45 }, nil, nil, self)
+    tween(cardScale, 0.22, { Scale = 1 }, nil, nil, self)
 
     return {
         Instance = backdrop,
-        Close = function() closePopup(nil) end,
+        Toggle = function() setPopupVisible(not visibleState) end,
+        SetVisible = setPopupVisible,
+        Close = function() destroyPopup(nil) end,
         SetStatus = setStatus,
     }
 end
