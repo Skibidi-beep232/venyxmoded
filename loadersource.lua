@@ -2267,8 +2267,6 @@ function Page:addSection(titleOrOptions)
     -- Keep original real UI unless virtualized = true is explicitly requested
     local autoVirtualAllowed = (options.virtualized == true) and (autoThresh > 0)
     local forceVirtual = (options.virtualized == true)
-        or (options.virtualized == nil and self.library._defaultVirtualized == true)
-        or (options.virtualized == nil and (tonumber(options.expectedCount or options.count) or 0) > autoThresh)
     section._autoVirtualThreshold = autoThresh
     section._autoVirtualAllowed = autoVirtualAllowed
 
@@ -3684,7 +3682,7 @@ function Venyx.new(options)
         _sourceBytes = tonumber(options.sourceBytes or Venyx.SourceBytes) or 0,
         _performanceMode = resolvedMode,
         _frameBudgetMs = resolvedMode == "Ultra" and 8 or (resolvedMode == "Performance" and 6 or 4),
-        _defaultVirtualized = (options.defaultVirtualized == true),
+        _defaultVirtualized = false, -- Keep 100% original UI; virtualized must be explicitly set per section
         _autoVirtualizeThreshold = tonumber(options.autoVirtualizeThreshold) or 30,
         _virtualOverscan = resolvedMode == "Ultra" and 2 or (resolvedMode == "Performance" and 3 or 4),
         _chunkTasks = {},
