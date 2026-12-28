@@ -1,6 +1,6 @@
 -- Venyx Modded (Single-File Merged Build)
 -- Merged from latest: core.lua + service.lua + virtual.lua + extra.lua
--- Original UI parity for VRow (16px slider bar, 40x16 toggle, real chevron + floating dropdown popup).
+-- Fixed: virtual dropdown popup host (ui._main / ui._gui instead of nil ui.container).
 
 --[[
     Venyx Modded UI Library 3.1.0 - FastBoot & Memory Edition
@@ -6998,7 +6998,7 @@ return function(Venyx, ctx)
                 elseif it.kind == "dropdown" then
                     local list = it.list or {}
                     if #list == 0 then return end
-                    local host = ui.container
+                    local host = ui._main or ui._gui
                     if not host then return end
                     local oldPop = host:FindFirstChild("_VenyxVDropPopup")
                     if oldPop then
@@ -7008,26 +7008,28 @@ return function(Venyx, ctx)
                     end
                     local pop = create("ImageLabel", host, {
                         Name = "_VenyxVDropPopup",
+                        Active = true,
                         BackgroundTransparency = 1,
                         BorderSizePixel = 0,
                         Image = VENYX_MODULE_IMAGE,
                         ImageColor3 = ui.Theme.Background,
                         ScaleType = Enum.ScaleType.Slice,
                         SliceCenter = VENYX_MODULE_SLICE,
-                        ZIndex = 60,
+                        ZIndex = 120,
                         ClipsDescendants = true,
                     })
                     pop:SetAttribute("OwnerRow", tostring(it))
                     applyHairlineStroke(pop, 0.72)
                     local rowAbsPos = row.AbsolutePosition
                     local rowAbsSize = row.AbsoluteSize
-                    local hostAbsPos = host.AbsolutePosition
+                    local hostIsGuiObj = host:IsA("GuiObject")
+                    local hostAbsPos = hostIsGuiObj and host.AbsolutePosition or Vector2.zero
+                    local hostAbsSize = hostIsGuiObj and host.AbsoluteSize or Vector2.new(800, 600)
                     local rowH = 26
                     local popH = math.min(#list * rowH + 8, 170)
                     local relX = rowAbsPos.X - hostAbsPos.X
                     local relY = (rowAbsPos.Y - hostAbsPos.Y) + rowAbsSize.Y + 2
-                    local hostH = host.AbsoluteSize.Y
-                    if relY + popH > hostH - 6 then
+                    if relY + popH > hostAbsSize.Y - 6 then
                         relY = math.max(6, (rowAbsPos.Y - hostAbsPos.Y) - popH - 2)
                     end
                     pop.Position = UDim2.new(0, relX, 0, relY)
@@ -7040,7 +7042,7 @@ return function(Venyx, ctx)
                         ScrollBarThickness = 3,
                         ScrollBarImageColor3 = ui.Theme.LightContrast,
                         CanvasSize = UDim2.new(0, 0, 0, #list * rowH),
-                        ZIndex = 61,
+                        ZIndex = 121,
                     })
                     local ll = create("UIListLayout", sc, {
                         SortOrder = Enum.SortOrder.LayoutOrder,
@@ -7063,7 +7065,7 @@ return function(Venyx, ctx)
                             TextColor3 = ui.Theme.TextColor,
                             TextSize = 11,
                             TextXAlignment = Enum.TextXAlignment.Left,
-                            ZIndex = 62,
+                            ZIndex = 122,
                         })
                         create("UICorner", ob, { CornerRadius = UDim.new(0, 4) })
                         ui:_connect(ob.Activated, function()
