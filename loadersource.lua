@@ -1,6 +1,6 @@
 -- Venyx Modded (Single-File Merged Build)
 -- Merged from latest: core.lua + service.lua + virtual.lua + extra.lua
--- Fixed: virtual dropdown popup host (ui._main / ui._gui instead of nil ui.container).
+-- Fixed: virtual dropdown popup UIScale math + diagnostic warnings.
 
 --[[
     Venyx Modded UI Library 3.1.0 - FastBoot & Memory Edition
@@ -6997,9 +6997,15 @@ return function(Venyx, ctx)
                     safeCall(it.callback)
                 elseif it.kind == "dropdown" then
                     local list = it.list or {}
-                    if #list == 0 then return end
+                    if #list == 0 then
+                        warn("[Venyx VDrop] Empty list for:", tostring(it.title))
+                        return
+                    end
                     local host = ui._main or ui._gui
-                    if not host then return end
+                    if not host then
+                        warn("[Venyx VDrop] Missing ui._main / ui._gui host")
+                        return
+                    end
                     local oldPop = host:FindFirstChild("_VenyxVDropPopup")
                     if oldPop then
                         local wasSame = (oldPop:GetAttribute("OwnerRow") == tostring(it))
@@ -7025,15 +7031,20 @@ return function(Venyx, ctx)
                     local hostIsGuiObj = host:IsA("GuiObject")
                     local hostAbsPos = hostIsGuiObj and host.AbsolutePosition or Vector2.zero
                     local hostAbsSize = hostIsGuiObj and host.AbsoluteSize or Vector2.new(800, 600)
+                    local invScale = 1
+                    if host == ui._main and ui._scale and ui._scale.Scale > 0 then
+                        invScale = 1 / ui._scale.Scale
+                    end
                     local rowH = 26
                     local popH = math.min(#list * rowH + 8, 170)
-                    local relX = rowAbsPos.X - hostAbsPos.X
-                    local relY = (rowAbsPos.Y - hostAbsPos.Y) + rowAbsSize.Y + 2
-                    if relY + popH > hostAbsSize.Y - 6 then
-                        relY = math.max(6, (rowAbsPos.Y - hostAbsPos.Y) - popH - 2)
+                    local relX = (rowAbsPos.X - hostAbsPos.X) * invScale
+                    local relY = (rowAbsPos.Y - hostAbsPos.Y + rowAbsSize.Y) * invScale + 2
+                    local scaledHostH = hostAbsSize.Y * invScale
+                    if relY + popH > scaledHostH - 6 then
+                        relY = math.max(6, (rowAbsPos.Y - hostAbsPos.Y) * invScale - popH - 2)
                     end
                     pop.Position = UDim2.new(0, relX, 0, relY)
-                    pop.Size = UDim2.new(0, math.max(120, rowAbsSize.X), 0, popH)
+                    pop.Size = UDim2.new(0, math.max(120, rowAbsSize.X * invScale), 0, popH)
                     local sc = create("ScrollingFrame", pop, {
                         BackgroundTransparency = 1,
                         BorderSizePixel = 0,
