@@ -6,8 +6,8 @@
 --   local Venyx = loadstring(game:HttpGet("https://raw.githubusercontent.com/Skibidi-beep232/venyxmoded/refs/heads/main/loadersource.lua"))()
 
 local BASE_URL = "https://raw.githubusercontent.com/Skibidi-beep232/venyxmoded/refs/heads/main/"
-local CACHE_VERSION = "3.4.1"
-local CACHE_DIR = "wuanyx hub "
+local CACHE_VERSION = "3.4.3"
+local CACHE_DIR = "VenyxFastBootLab"
 
 local function ensureCacheDir()
     if makefolder and isfolder and not isfolder(CACHE_DIR) then
@@ -75,7 +75,6 @@ local function loadVenyx(mode)
 
     local function ensureModule(fileName)
         if loaded[fileName] then return true end
-        loaded[fileName] = true
         local installer = fetchModule(fileName)
         if type(installer) == "function" then
             installer(Venyx, ctx)
@@ -83,6 +82,7 @@ local function loadVenyx(mode)
         if type(Venyx._applyGuards) == "function" then
             Venyx._applyGuards()
         end
+        loaded[fileName] = true
         return true
     end
 
