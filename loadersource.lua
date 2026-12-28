@@ -1,7 +1,6 @@
 -- Venyx Modded (Single-File Merged Build)
 -- Merged from latest: core.lua + service.lua + virtual.lua + extra.lua
--- Includes: __call constructor, Friendly API, Auto Viewport Culling (>30),
---           AddConsole/AddVirtualList, virtual.lua 6-param fix, dropdown options fix.
+-- Original UI parity for VRow (16px slider bar, 40x16 toggle, real chevron + floating dropdown popup).
 
 --[[
     Venyx Modded UI Library 3.1.0 - FastBoot & Memory Edition
@@ -4391,9 +4390,7 @@ Section.Divider = function(self, ...) return self:addSeparator(...) end
 Section.Player = function(self, ...) return self:addPlayerPicker(...) end
 
 
--- =====================================================================
 -- [MERGED MODULE] service.lua
--- =====================================================================
 do
     local _installService = (function()
 -- Venyx Modded (Modular) — service.lua
@@ -6614,14 +6611,10 @@ UI.addPageClassic = UI.addPage
 Page.addSectionClassic = Page.addSection
 end
     end)()
-    if type(_installService) == 'function' then
-        _installService(Venyx, Venyx._ctx)
-    end
+    if type(_installService) == 'function' then _installService(Venyx, Venyx._ctx) end
 end
 
--- =====================================================================
 -- [MERGED MODULE] virtual.lua
--- =====================================================================
 do
     local _installVirtual = (function()
 -- Venyx Modded (Modular) — virtual.lua
@@ -6727,6 +6720,7 @@ return function(Venyx, ctx)
             titleLbl.Position = UDim2.new(0, 10, 0.5, 0)
             titleLbl.Size = UDim2.new(1, -110, 1, 0)
             titleLbl.TextTruncate = Enum.TextTruncate.AtEnd
+            titleLbl.TextTransparency = 0.1
             titleLbl.ZIndex = 4
             ui:_bindTheme(titleLbl, "TextColor3", "TextColor")
 
@@ -6735,7 +6729,7 @@ return function(Venyx, ctx)
                 Name = "ToggleTrack",
                 AnchorPoint = Vector2.new(1, 0.5),
                 Position = UDim2.new(1, -10, 0.5, 0),
-                Size = UDim2.new(0, 42, 0, 16),
+                Size = UDim2.new(0, 40, 0, 16),
                 BackgroundTransparency = 1,
                 Image = VENYX_MODULE_IMAGE,
                 ImageColor3 = ui.Theme.LightContrast,
@@ -6748,7 +6742,7 @@ return function(Venyx, ctx)
                 Name = "Knob",
                 AnchorPoint = Vector2.new(0, 0.5),
                 Position = UDim2.new(0, 2, 0.5, 0),
-                Size = UDim2.new(0, 16, 0, 12),
+                Size = UDim2.new(1, -22, 1, -4),
                 BackgroundTransparency = 1,
                 Image = VENYX_MODULE_IMAGE,
                 ImageColor3 = Color3.fromRGB(255, 255, 255),
@@ -6768,11 +6762,25 @@ return function(Venyx, ctx)
             valueLbl.ZIndex = 4
             ui:_bindTheme(valueLbl, "TextColor3", "TextColor")
 
-            -- Slider track + fill
+            -- Real Venyx dropdown chevron arrow (no ASCII 'v' text)
+            local dropArrow = create("ImageLabel", row, {
+                Name = "Arrow",
+                BackgroundTransparency = 1,
+                AnchorPoint = Vector2.new(1, 0.5),
+                Position = UDim2.new(1, -10, 0.5, 0),
+                Size = UDim2.new(0, 10, 0, 10),
+                Image = "rbxassetid://5012539403",
+                ImageColor3 = ui.Theme.TextColor,
+                Visible = false,
+                ZIndex = 4,
+            })
+            ui:_bindTheme(dropArrow, "ImageColor3", "TextColor")
+
+            -- Slider track + fill (exact original 16px Venyx bar)
             local sliderTrack = create("ImageLabel", row, {
                 Name = "SliderTrack",
-                Position = UDim2.new(0, 10, 1, -14),
-                Size = UDim2.new(1, -20, 0, 6),
+                Position = UDim2.new(0, 10, 0, 28),
+                Size = UDim2.new(1, -20, 0, 16),
                 BackgroundTransparency = 1,
                 Image = VENYX_MODULE_IMAGE,
                 ImageColor3 = ui.Theme.LightContrast,
@@ -6941,6 +6949,7 @@ return function(Venyx, ctx)
                 toggleOuter = toggleOuter,
                 toggleKnob = toggleKnob,
                 valueLbl = valueLbl,
+                dropArrow = dropArrow,
                 sliderTrack = sliderTrack,
                 sliderFill = sliderFill,
                 tbBg = tbBg,
@@ -6977,7 +6986,7 @@ return function(Venyx, ctx)
                     it.value = not (it.value == true)
                     local on = it.value == true
                     tween(toggleKnob, 0.12, {
-                        Position = on and UDim2.new(1, -18, 0.5, 0) or UDim2.new(0, 2, 0.5, 0),
+                        Position = on and UDim2.new(1, -20, 0.5, 0) or UDim2.new(0, 2, 0.5, 0),
                         ImageColor3 = on and ui.Theme.ModernAccent or ui.Theme.TextColor,
                     }, nil, nil, ui)
                     if it.flag then ui:SetState(it.flag, it.value, true) end
@@ -6986,7 +6995,94 @@ return function(Venyx, ctx)
                     stroke.Transparency = 0
                     tween(stroke, 0.35, { Transparency = 1 }, nil, nil, ui)
                     safeCall(it.callback)
-                elseif it.kind == "dropdown" or it.kind == "segmented" or it.kind == "radiogroup" then
+                elseif it.kind == "dropdown" then
+                    local list = it.list or {}
+                    if #list == 0 then return end
+                    local host = ui.container
+                    if not host then return end
+                    local oldPop = host:FindFirstChild("_VenyxVDropPopup")
+                    if oldPop then
+                        local wasSame = (oldPop:GetAttribute("OwnerRow") == tostring(it))
+                        oldPop:Destroy()
+                        if wasSame then return end
+                    end
+                    local pop = create("ImageLabel", host, {
+                        Name = "_VenyxVDropPopup",
+                        BackgroundTransparency = 1,
+                        BorderSizePixel = 0,
+                        Image = VENYX_MODULE_IMAGE,
+                        ImageColor3 = ui.Theme.Background,
+                        ScaleType = Enum.ScaleType.Slice,
+                        SliceCenter = VENYX_MODULE_SLICE,
+                        ZIndex = 60,
+                        ClipsDescendants = true,
+                    })
+                    pop:SetAttribute("OwnerRow", tostring(it))
+                    applyHairlineStroke(pop, 0.72)
+                    local rowAbsPos = row.AbsolutePosition
+                    local rowAbsSize = row.AbsoluteSize
+                    local hostAbsPos = host.AbsolutePosition
+                    local rowH = 26
+                    local popH = math.min(#list * rowH + 8, 170)
+                    local relX = rowAbsPos.X - hostAbsPos.X
+                    local relY = (rowAbsPos.Y - hostAbsPos.Y) + rowAbsSize.Y + 2
+                    local hostH = host.AbsoluteSize.Y
+                    if relY + popH > hostH - 6 then
+                        relY = math.max(6, (rowAbsPos.Y - hostAbsPos.Y) - popH - 2)
+                    end
+                    pop.Position = UDim2.new(0, relX, 0, relY)
+                    pop.Size = UDim2.new(0, math.max(120, rowAbsSize.X), 0, popH)
+                    local sc = create("ScrollingFrame", pop, {
+                        BackgroundTransparency = 1,
+                        BorderSizePixel = 0,
+                        Position = UDim2.new(0, 4, 0, 4),
+                        Size = UDim2.new(1, -8, 1, -8),
+                        ScrollBarThickness = 3,
+                        ScrollBarImageColor3 = ui.Theme.LightContrast,
+                        CanvasSize = UDim2.new(0, 0, 0, #list * rowH),
+                        ZIndex = 61,
+                    })
+                    local ll = create("UIListLayout", sc, {
+                        SortOrder = Enum.SortOrder.LayoutOrder,
+                        Padding = UDim.new(0, 2),
+                    })
+                    for idx = 1, #list do
+                        local opt = list[idx]
+                        local ov = type(opt) == "table" and (opt.value ~= nil and opt.value or opt.title) or opt
+                        local ot = type(opt) == "table" and tostring(opt.title or ov) or tostring(ov)
+                        local isSel = (ov == it.value)
+                        local ob = create("TextButton", sc, {
+                            LayoutOrder = idx,
+                            Size = UDim2.new(1, -4, 0, rowH - 2),
+                            BackgroundColor3 = isSel and ui.Theme.ModernAccent or ui.Theme.DarkContrast,
+                            BackgroundTransparency = isSel and 0.2 or 0,
+                            BorderSizePixel = 0,
+                            AutoButtonColor = false,
+                            Font = isSel and Enum.Font.GothamSemibold or Enum.Font.Gotham,
+                            Text = "  " .. ot,
+                            TextColor3 = ui.Theme.TextColor,
+                            TextSize = 11,
+                            TextXAlignment = Enum.TextXAlignment.Left,
+                            ZIndex = 62,
+                        })
+                        create("UICorner", ob, { CornerRadius = UDim.new(0, 4) })
+                        ui:_connect(ob.Activated, function()
+                            it.value = ov
+                            if slot.item == it then
+                                valueLbl.Text = ot
+                            end
+                            if pop and pop.Parent then pop:Destroy() end
+                            if it.flag then ui:SetState(it.flag, it.value, true) end
+                            safeCall(it.callback, it.value)
+                        end)
+                    end
+                    local scrollClose
+                    scrollClose = ui:_connect(vpFrame:GetPropertyChangedSignal("CanvasPosition"), function()
+                        if pop and pop.Parent then pop:Destroy() end
+                        if scrollClose then ui:_disconnectTracked(scrollClose); scrollClose = nil end
+                    end)
+                    local _ = ll
+                elseif it.kind == "segmented" or it.kind == "radiogroup" then
                     local list = it.list or {}
                     if #list > 0 then
                         local curIdx = 0
@@ -7000,11 +7096,7 @@ return function(Venyx, ctx)
                         local nextVal = type(nextOpt) == "table" and (nextOpt.value ~= nil and nextOpt.value or nextOpt.title) or nextOpt
                         local nextTxt = type(nextOpt) == "table" and tostring(nextOpt.title or nextVal) or tostring(nextVal)
                         it.value = nextVal
-                        if it.kind == "dropdown" then
-                            valueLbl.Text = nextTxt .. " v"
-                        else
-                            pillLbl.Text = (it.kind == "radiogroup" and "● " or "") .. nextTxt
-                        end
+                        pillLbl.Text = (it.kind == "radiogroup" and "● " or "") .. nextTxt
                         if it.flag then ui:SetState(it.flag, it.value, true) end
                         safeCall(it.callback, it.value)
                     end
@@ -7197,6 +7289,8 @@ return function(Venyx, ctx)
             slot.row.ImageTransparency = 0
             slot.toggleOuter.Visible = false
             slot.valueLbl.Visible = false
+            slot.valueLbl.TextTransparency = 0
+            slot.dropArrow.Visible = false
             slot.sliderTrack.Visible = false
             slot.sliderFill.Position = UDim2.new(0, 0, 0, 0)
             slot.tbBg.Visible = false
@@ -7230,11 +7324,11 @@ return function(Venyx, ctx)
                 slot.toggleKnob.ImageColor3 = on and ui.Theme.ModernAccent or ui.Theme.TextColor
             elseif it.kind == "slider" then
                 slot.row.ImageTransparency = 0
-                slot.title.Size = UDim2.new(1, -80, 0, 20)
-                slot.title.Position = UDim2.new(0, 10, 0, 12)
+                slot.title.Size = UDim2.new(1, -80, 0, 16)
+                slot.title.Position = UDim2.new(0, 10, 0, 14)
                 slot.title.TextXAlignment = Enum.TextXAlignment.Left
                 slot.valueLbl.Visible = true
-                slot.valueLbl.Position = UDim2.new(1, -10, 0, 12)
+                slot.valueLbl.Position = UDim2.new(1, -10, 0, 14)
                 slot.valueLbl.Text = tostring(it.value)
                 slot.sliderTrack.Visible = true
                 local span = math.max(0.0001, it.max - it.min)
@@ -7248,12 +7342,14 @@ return function(Venyx, ctx)
                 slot.tbBg.Visible = true
                 slot.tbInput.Text = tostring(it.value or "")
             elseif it.kind == "dropdown" then
-                slot.title.Size = UDim2.new(1, -125, 1, 0)
+                slot.title.Size = UDim2.new(1, -140, 1, 0)
                 slot.title.Position = UDim2.new(0, 10, 0.5, 0)
                 slot.title.TextXAlignment = Enum.TextXAlignment.Left
                 slot.valueLbl.Visible = true
-                slot.valueLbl.Position = UDim2.new(1, -10, 0.5, 0)
-                slot.valueLbl.Text = tostring(it.value or "Select") .. " v"
+                slot.valueLbl.TextTransparency = 0.2
+                slot.valueLbl.Position = UDim2.new(1, -26, 0.5, 0)
+                slot.valueLbl.Text = tostring(it.value or "Select")
+                slot.dropArrow.Visible = true
             elseif it.kind == "separator" then
                 slot.row.ImageTransparency = 1
                 slot.title.Visible = false
@@ -7551,14 +7647,10 @@ return function(Venyx, ctx)
     end
 end
     end)()
-    if type(_installVirtual) == 'function' then
-        _installVirtual(Venyx, Venyx._ctx)
-    end
+    if type(_installVirtual) == 'function' then _installVirtual(Venyx, Venyx._ctx) end
 end
 
--- =====================================================================
 -- [MERGED MODULE] extra.lua
--- =====================================================================
 do
     local _installExtra = (function()
 -- Venyx Modded (Modular) — extra.lua
@@ -9611,13 +9703,9 @@ Section.AddHoldButton = Section.addHoldButton
 -- Hidden pages & collapsed UI defer their Resize until opened.
 end
     end)()
-    if type(_installExtra) == 'function' then
-        _installExtra(Venyx, Venyx._ctx)
-    end
+    if type(_installExtra) == 'function' then _installExtra(Venyx, Venyx._ctx) end
 end
 
-if type(Venyx._applyGuards) == 'function' then
-    Venyx._applyGuards()
-end
+if type(Venyx._applyGuards) == 'function' then Venyx._applyGuards() end
 
 return Venyx
