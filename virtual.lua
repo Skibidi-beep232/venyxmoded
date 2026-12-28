@@ -14,8 +14,9 @@ return function(Venyx, ctx)
     local normalizeTitle = ctx.normalizeTitle
     local makeText = ctx.makeText
 
-    Venyx._installVirtual = function(section, ui, content, outer, title)
+    Venyx._installVirtual = function(section, ui, content, outer, title, options)
         if section._isVirtualized then return end
+        options = options or {}
         section._isVirtualized = true
         section._vItems = {}
         section._vTotalHeight = 0
@@ -36,15 +37,14 @@ return function(Venyx, ctx)
             Size = UDim2.new(1, 0, 0, section._vViewportHeight),
             CanvasSize = UDim2.new(0, 0, 0, 0),
             ScrollBarThickness = 3,
-            ScrollBarImageColor3 = self.library.Theme.LightContrast,
+            ScrollBarImageColor3 = ui.Theme.LightContrast,
             ClipsDescendants = true,
             LayoutOrder = 1,
             ZIndex = 2,
         })
-        self.library:_bindTheme(vpFrame, "ScrollBarImageColor3", "LightContrast")
+        ui:_bindTheme(vpFrame, "ScrollBarImageColor3", "LightContrast")
         section._vViewport = vpFrame
 
-        local ui = self.library
         ui._virtualSections = ui._virtualSections or {}
         ui._virtualSections[section] = true
 
