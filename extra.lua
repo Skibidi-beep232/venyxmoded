@@ -526,6 +526,7 @@ function Section:addConsole(titleOrOptions)
 
     return handle
 end
+Section.AddConsole = Section.addConsole
 
 -- [OPT:SCALE][OPT:MEMORY] Virtual Scrolling List: renders ONLY visible rows (+2 buffer) for 500-10,000+ items.
 function Section:addVirtualList(titleOrOptions, items, rowHeight, renderRow)
@@ -608,6 +609,7 @@ function Section:addVirtualList(titleOrOptions, items, rowHeight, renderRow)
     updateWindow()
     return handle
 end
+Section.AddVirtualList = Section.addVirtualList
 
 function Section:addProgressBar(titleOrOptions, initialValue, callback)
     local title, options = normalizeTitle(titleOrOptions, "Progress")
