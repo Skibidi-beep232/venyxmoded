@@ -261,15 +261,19 @@ local VALID_THEME_KEYS = {
 -- [OPT:CPU][OPT:SCALE] Rate-limited callback runner without table.pack allocation.
 -- Prevents console/CPU lockups if a user callback throws repeatedly during drags.
 local _lastWarnTime = 0
+local _warnedSources = {}
 local _suppressedWarns = 0
 local function safeFire(callback, ...)
     if type(callback) ~= "function" then return end
     local ok, err = pcall(callback, ...)
     if not ok then
         local now = os.clock()
-        if now - _lastWarnTime >= 0.5 then
+        local errKey = tostring(err)
+        _warnedSources = _warnedSources or {}
+        if not _warnedSources[errKey] or (now - _warnedSources[errKey] >= 1.5) then
             local suffix = _suppressedWarns > 0 and (" (+" .. tostring(_suppressedWarns) .. " suppressed)") or ""
-            warn("[Venyx Modded] Callback error: " .. tostring(err) .. suffix)
+            warn("[Venyx Modded] Callback error: " .. errKey .. suffix)
+            _warnedSources[errKey] = now
             _lastWarnTime = now
             _suppressedWarns = 0
         else
@@ -2078,6 +2082,7 @@ function UI:_repackNav()
 end
 
 function UI:SelectPage(pageOrTitle)
+    if self._activeGearClose then pcall(self._activeGearClose); self._activeGearClose = nil end
     local selected = pageOrTitle
     if type(pageOrTitle) == "table" and pageOrTitle.page then
         selected = pageOrTitle.page
@@ -4252,7 +4257,7 @@ function Venyx.new(options)
     end)
 
     if options.theme then self:ChangeTheme(options.theme) end
-    if options.profile ~= nil then self:SetProfile(options.profile) end
+    if options.profile ~= false then self:SetProfile(options.profile) end
     -- [OPT:FIX] ReopenVenyx is an ImageButton; set text on child TextLabel (_reopenLabel), never on ImageButton.
     if options.showName and self._reopenLabel then
         local labelStr = options.showIconOnly and "" or tostring(options.showName)
@@ -4276,6 +4281,11 @@ function Venyx.new(options)
         local lsOpts = type(options.loadingScreen) == "table" and options.loadingScreen or {}
         if self._main then self._main.Visible = false end
         self._loadingScreenHandle = self:ShowLoadingScreen(lsOpts)
+    end
+    if options.keySystem and type(self.ShowKeySystem) == "function" then
+        local ksOpts = type(options.keySystem) == "table" and options.keySystem or {}
+        if self._main then self._main.Visible = false end
+        self:ShowKeySystem(ksOpts)
     end
     return self
 end
@@ -4558,6 +4568,9 @@ function UI:toggle(visible)
         return not self._collapsed
     end
 
+    if not visible then
+        if self._activeGearClose then pcall(self._activeGearClose); self._activeGearClose = nil end
+    end
     if visible then
         self._collapsed = false
         self._main.Visible = true
@@ -5517,7 +5530,7 @@ function UI:ToggleMaximise()
         end
         local cam = Workspace.CurrentCamera
         local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-        local targetW = math.clamp(math.floor(vp.X * 0.86), math.min(511, math.floor(vp.X - 16)), math.floor(vp.X - 8))
+        local targetW = math.clamp(math.floor(vp.X * 0.9), math.min(511, math.floor(vp.X - 16)), math.max(180, math.floor(vp.X - 8)))
         local targetH = math.clamp(math.floor(vp.Y * 0.84), math.min(428, math.floor(vp.Y - 16)), math.floor(vp.Y - 8))
         local targetX = math.max(0, math.floor((vp.X - targetW) * 0.5))
         local targetY = math.max(0, math.floor((vp.Y - targetH) * 0.5))
@@ -6766,7 +6779,10 @@ return function(Venyx, ctx)
         section._vExplicitHeight = explicitVpH ~= nil
         section._vMaxViewportHeight = math.max(120, explicitVpH or 280)
         section._vViewportHeight = explicitVpH and math.max(120, explicitVpH) or 32
-        section._vActive = {} -- [idx] = { wrapper, handle, item, sizeConn }
+        section._vActive = {} -- [idx] = { wrapper, handle, item, sizeConn, dragConn, endConn }
+        section._vParked = {} -- Bounded LRU of recently scrolled-off real control slots (instant re-show!)
+        section._vParkedOrder = {}
+        section._vParkedMax = 40
         section._vActiveCount = 0
         section._vUpdateQueued = false
         section._vCanvasDirty = false
@@ -6820,16 +6836,26 @@ return function(Venyx, ctx)
             return ans
         end
 
-        local function unmountSlot(idx)
+        local function destroySlotHard(slot)
+            if not slot then return end
+            if slot.sizeConn then pcall(function() slot.sizeConn:Disconnect() end); slot.sizeConn = nil end
+            if slot.dragConn then pcall(function() slot.dragConn:Disconnect() end); slot.dragConn = nil end
+            if slot.endConn then pcall(function() slot.endConn:Disconnect() end); slot.endConn = nil end
+            local h = slot.handle
+            if h and not h._destroyed and type(h.Destroy) == "function" then
+                pcall(h.Destroy, h)
+            end
+            if slot.wrapper and slot.wrapper.Parent then
+                slot.wrapper:Destroy()
+            end
+        end
+
+        local function parkSlot(idx)
             local slot = section._vActive[idx]
             if not slot then return end
             section._vActive[idx] = nil
             section._vActiveCount = math.max(0, section._vActiveCount - 1)
             if section._vExpandedIdx == idx then section._vExpandedIdx = nil end
-            if slot.sizeConn then
-                pcall(function() slot.sizeConn:Disconnect() end)
-                slot.sizeConn = nil
-            end
             local h = slot.handle
             local it = slot.item
             if h and not h._destroyed and type(h.Get) == "function" then
@@ -6839,15 +6865,51 @@ return function(Venyx, ctx)
                     if it.flag then ui._state[it.flag] = liveVal end
                 end
             end
-            if h and not h._destroyed and type(h.Destroy) == "function" then
-                pcall(h.Destroy, h)
-            end
             if slot.wrapper and slot.wrapper.Parent then
-                slot.wrapper:Destroy()
+                slot.wrapper.Visible = false
+            end
+            section._vParked[idx] = slot
+            section._vParkedOrder[#section._vParkedOrder + 1] = idx
+            -- Evict oldest parked real slots beyond cap to keep memory strictly bounded
+            while #section._vParkedOrder > section._vParkedMax do
+                local oldIdx = table.remove(section._vParkedOrder, 1)
+                local oldSlot = section._vParked[oldIdx]
+                if oldSlot then
+                    section._vParked[oldIdx] = nil
+                    destroySlotHard(oldSlot)
+                end
+            end
+        end
+
+        local function unmountSlot(idx)
+            local slot = section._vActive[idx]
+            if slot then
+                section._vActive[idx] = nil
+                section._vActiveCount = math.max(0, section._vActiveCount - 1)
+                if section._vExpandedIdx == idx then section._vExpandedIdx = nil end
+                destroySlotHard(slot)
+            end
+            local pSlot = section._vParked[idx]
+            if pSlot then
+                section._vParked[idx] = nil
+                destroySlotHard(pSlot)
             end
         end
 
         local function mountSlot(idx, it)
+            -- Fast path: re-show parked real slot in O(1) with ZERO Instance allocation!
+            local parked = section._vParked[idx]
+            if parked and parked.wrapper and parked.wrapper.Parent and parked.handle and not parked.handle._destroyed then
+                section._vParked[idx] = nil
+                parked.wrapper.Position = UDim2.new(0, 0, 0, it.yOffset)
+                parked.wrapper.Visible = true
+                if it.value ~= nil and type(parked.handle.Set) == "function" then
+                    pcall(parked.handle.Set, parked.handle, it.value, true)
+                end
+                section._vActive[idx] = parked
+                section._vActiveCount += 1
+                return parked
+            end
             local SectionTbl = ctx and ctx.Section
             local realFn = SectionTbl and SectionTbl[it.methodName]
             if type(realFn) ~= "function" then return nil end
@@ -6948,11 +7010,27 @@ return function(Venyx, ctx)
                 ui._controls[it.flag] = it._handle
             end
 
+            local dragConn, endConn
+            local lkSlot = tostring(it.kind or ""):lower()
+            if rootInst and rootInst:IsA("GuiObject") and (lkSlot == "slider" or lkSlot == "animatedslider" or lkSlot == "rangeslider" or lkSlot == "xypad") then
+                dragConn = rootInst.InputBegan:Connect(function(inp)
+                    if inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType == Enum.UserInputType.MouseButton1 then
+                        vpFrame.ScrollingEnabled = false
+                    end
+                end)
+                endConn = UserInputService.InputEnded:Connect(function(inp)
+                    if inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType == Enum.UserInputType.MouseButton1 then
+                        vpFrame.ScrollingEnabled = true
+                    end
+                end)
+            end
             local slot = {
                 wrapper = wrapper,
                 handle = realHandle,
                 item = it,
                 sizeConn = sizeConn,
+                dragConn = dragConn,
+                endConn = endConn,
             }
             section._vActive[idx] = slot
             section._vActiveCount += 1
@@ -6995,7 +7073,7 @@ return function(Venyx, ctx)
 
             for idx in pairs(self._vActive) do
                 if not needed[idx] then
-                    unmountSlot(idx)
+                    parkSlot(idx)
                 end
             end
 
@@ -7125,6 +7203,11 @@ return function(Venyx, ctx)
             for idx in pairs(self._vActive) do
                 unmountSlot(idx)
             end
+            for idx, pSlot in pairs(self._vParked) do
+                self._vParked[idx] = nil
+                destroySlotHard(pSlot)
+            end
+            table.clear(self._vParkedOrder)
             self._vActiveCount = 0
             self._vExpandedIdx = nil
             if self._handles then
@@ -9217,5 +9300,435 @@ end
 end
 
 if type(Venyx._applyGuards) == 'function' then Venyx._applyGuards() end
+
+-- =====================================================================
+-- [FEATURE] Modern Venyx Key System Popup (Obsidian Black + Modern Blue)
+-- Supports: static `keys`, remote `keyUrl` (HttpGet), custom `validator`,
+-- `getKeyUrl` clipboard copy, remember/auto-verify via writefile/readfile,
+-- smooth UIScale pop-in, invalid-key shake, and clean reveal of main UI.
+-- =====================================================================
+function UI:ShowKeySystem(options)
+    if self._destroyed or not self._gui then return nil end
+    options = type(options) == "table" and options or {}
+
+    local title = tostring(options.title or (self._title or "Venyx") .. " • Key System")
+    local subtitle = tostring(options.subtitle or "Get a key from the link below and confirm to unlock.")
+    local getKeyUrl = options.getKeyUrl or options.link or ""
+    local keyUrl = options.keyUrl or options.verifyUrl
+    local fixedKey = type(options.key) == "string" and options.key or nil
+    local staticKeys = type(options.keys) == "table" and options.keys or nil
+    local validator = type(options.validator) == "function" and options.validator or nil
+    local remember = options.remember ~= false
+    local saveFolder = tostring(options.folder or self._configFolder or "VenyxFastBootLab")
+    local saveFile = saveFolder .. "/" .. tostring(options.fileName or "saved_key.txt")
+    local dismissable = options.dismissable == true
+    local revealMain = options.revealMain ~= false
+    local onSuccess = type(options.onSuccess) == "function" and options.onSuccess or nil
+    local onFail = type(options.onFail) == "function" and options.onFail or nil
+
+    local function trim(str)
+        return (tostring(str or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+    end
+
+    local function checkKey(rawKey)
+        local k = trim(rawKey)
+        if k == "" then return false, "Please enter a key first." end
+
+        if validator then
+            local ok, res, msg = pcall(validator, k)
+            if ok and res == true then return true, msg or "Key verified!" end
+            return false, msg or "Invalid key."
+        end
+
+        if fixedKey and trim(fixedKey) ~= "" and trim(fixedKey) == k then
+            return true, "Key verified!"
+        end
+
+        if staticKeys then
+            for _, item in ipairs(staticKeys) do
+                if trim(item) == k then return true, "Key verified!" end
+            end
+        end
+
+        if type(keyUrl) == "string" and keyUrl ~= "" then
+            local sep = keyUrl:find("?", 1, true) and "&" or "?"
+            local okHttp, body = pcall(function()
+                return game:HttpGet(keyUrl .. sep .. "t=" .. tostring(os.time()))
+            end)
+            if not okHttp or type(body) ~= "string" then
+                return false, "Could not reach key server."
+            end
+            local bodyTrim = trim(body)
+            if bodyTrim == k then return true, "Key verified!" end
+            for line in body:gmatch("[^\r\n]+") do
+                if trim(line) == k then return true, "Key verified!" end
+            end
+            return false, "Key not found on server."
+        end
+
+        if (not fixedKey or trim(fixedKey) == "") and not staticKeys and (not keyUrl or keyUrl == "") and not validator then
+            return false, "No key validator configured."
+        end
+        return false, "Invalid key. Please check and try again."
+    end
+
+    local function saveKeyToDisk(k)
+        if not remember or type(writefile) ~= "function" then return end
+        pcall(function()
+            if type(makefolder) == "function" and type(isfolder) == "function" and not isfolder(saveFolder) then
+                makefolder(saveFolder)
+            end
+            writefile(saveFile, k)
+        end)
+    end
+
+    local function readKeyFromDisk()
+        if not remember or type(readfile) ~= "function" or type(isfile) ~= "function" then return nil end
+        if not isfile(saveFile) then return nil end
+        local ok, data = pcall(readfile, saveFile)
+        if ok and type(data) == "string" and trim(data) ~= "" then
+            return trim(data)
+        end
+        return nil
+    end
+
+    local function unlock(verifiedKey)
+        if revealMain and self._main then
+            self._main.Visible = true
+            self._collapsed = false
+        end
+        if onSuccess then safeCall(onSuccess, verifiedKey) end
+    end
+
+    -- Auto-verify remembered key so returning users skip the popup seamlessly
+    local saved = readKeyFromDisk()
+    if saved then
+        local okAuto = checkKey(saved)
+        if okAuto then
+            unlock(saved)
+            return { Verified = true, Key = saved, Auto = true }
+        end
+    end
+
+    -- Backdrop
+    self._overlays = self._overlays or {}
+    local backdrop = create("Frame", self._gui, {
+        Name = "VenyxKeySystemBackdrop",
+        Active = true,
+        BackgroundColor3 = Color3.new(0, 0, 0),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1),
+        ZIndex = 90,
+    })
+    self._overlays[backdrop] = true
+
+    -- Main Obsidian Card
+    local card = create("ImageLabel", backdrop, {
+        Name = "KeyCard",
+        Active = true,
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.new(0, 390, 0, 214),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Image = CLASSIC_ASSETS.Main,
+        ImageColor3 = self.Theme.Background,
+        ScaleType = Enum.ScaleType.Slice,
+        SliceCenter = CLASSIC_PANEL_SLICE,
+        ZIndex = 91,
+    })
+    self:_bindTheme(card, "ImageColor3", "Background")
+    local cardScale = create("UIScale", card, { Scale = 0.88 })
+    local cardStroke = create("UIStroke", card, {
+        Color = self.Theme.ModernAccent,
+        Thickness = 1,
+        Transparency = 0.68,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+    })
+    self:_bindTheme(cardStroke, "Color", "ModernAccent")
+
+    -- Top Modern Blue Accent Strip
+    local accentBar = create("Frame", card, {
+        Name = "AccentBar",
+        BackgroundColor3 = self.Theme.ModernAccent,
+        BorderSizePixel = 0,
+        Position = UDim2.new(0, 16, 0, 0),
+        Size = UDim2.new(1, -32, 0, 2),
+        ZIndex = 92,
+    })
+    self:_bindTheme(accentBar, "BackgroundColor3", "ModernAccent")
+
+    -- Header (Lock badge + Title + Subtitle)
+    local lockBox = create("Frame", card, {
+        BackgroundColor3 = self.Theme.DarkContrast,
+        BorderSizePixel = 0,
+        Position = UDim2.new(0, 18, 0, 18),
+        Size = UDim2.new(0, 36, 0, 36),
+        ZIndex = 92,
+    })
+    create("UICorner", lockBox, { CornerRadius = UDim.new(0, 8) })
+    local lockStroke = create("UIStroke", lockBox, {
+        Color = self.Theme.ModernAccent,
+        Thickness = 1,
+        Transparency = 0.55,
+    })
+    -- Pure-Frame geometric padlock icon
+    local shackle = create("Frame", lockBox, {
+        AnchorPoint = Vector2.new(0.5, 0),
+        Position = UDim2.new(0.5, 0, 0, 8),
+        Size = UDim2.new(0, 12, 0, 11),
+        BackgroundTransparency = 1,
+        ZIndex = 93,
+    })
+    create("UICorner", shackle, { CornerRadius = UDim.new(1, 0) })
+    create("UIStroke", shackle, { Color = self.Theme.ModernAccent, Thickness = 2 })
+    local lockBody = create("Frame", lockBox, {
+        AnchorPoint = Vector2.new(0.5, 1),
+        Position = UDim2.new(0.5, 0, 1, -8),
+        Size = UDim2.new(0, 16, 0, 12),
+        BackgroundColor3 = self.Theme.ModernAccent,
+        BorderSizePixel = 0,
+        ZIndex = 94,
+    })
+    create("UICorner", lockBody, { CornerRadius = UDim.new(0, 3) })
+
+    local titleLbl = makeText(card, title, 14, self.Theme.TextColor, Enum.Font.GothamBold, Enum.TextXAlignment.Left)
+    titleLbl.Position = UDim2.new(0, 64, 0, 19)
+    titleLbl.Size = UDim2.new(1, -108, 0, 18)
+    titleLbl.ZIndex = 92
+
+    local subLbl = makeText(card, subtitle, 11, self.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
+    subLbl.Position = UDim2.new(0, 64, 0, 38)
+    subLbl.Size = UDim2.new(1, -82, 0, 16)
+    subLbl.TextTransparency = 0.35
+    subLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    subLbl.ZIndex = 92
+
+    -- Key Input Pill
+    local inputWrap = create("Frame", card, {
+        BackgroundColor3 = self.Theme.DarkContrast,
+        BorderSizePixel = 0,
+        Position = UDim2.new(0, 18, 0, 76),
+        Size = UDim2.new(1, -36, 0, 38),
+        ZIndex = 92,
+    })
+    create("UICorner", inputWrap, { CornerRadius = UDim.new(0, 6) })
+    local inputStroke = create("UIStroke", inputWrap, {
+        Color = self.Theme.LightContrast,
+        Thickness = 1,
+        Transparency = 0.25,
+    })
+
+    local keyBox = create("TextBox", inputWrap, {
+        Name = "KeyInput",
+        BackgroundTransparency = 1,
+        Position = UDim2.new(0, 12, 0, 0),
+        Size = UDim2.new(1, -24, 1, 0),
+        ClearTextOnFocus = false,
+        Font = Enum.Font.Gotham,
+        PlaceholderText = "Paste your key here...",
+        PlaceholderColor3 = Color3.fromRGB(140, 148, 165),
+        Text = "",
+        TextColor3 = self.Theme.TextColor,
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 93,
+    })
+
+    -- Inline Status Line
+    local statusLbl = makeText(card, "Waiting for key...", 11, Color3.fromRGB(160, 168, 184), Enum.Font.Gotham, Enum.TextXAlignment.Left)
+    statusLbl.Position = UDim2.new(0, 20, 0, 122)
+    statusLbl.Size = UDim2.new(1, -40, 0, 16)
+    statusLbl.ZIndex = 92
+
+    local function setStatus(msg, color)
+        statusLbl.Text = tostring(msg or "")
+        if color then tween(statusLbl, 0.16, { TextColor3 = color }, nil, nil, self) end
+    end
+
+    -- Buttons Row: Get Key (Left) | Confirm (Right)
+    local btnRow = create("Frame", card, {
+        BackgroundTransparency = 1,
+        Position = UDim2.new(0, 18, 1, -56),
+        Size = UDim2.new(1, -36, 0, 36),
+        ZIndex = 92,
+    })
+
+    local getKeyBtn = create("TextButton", btnRow, {
+        Name = "GetKeyButton",
+        Position = UDim2.new(0, 0, 0, 0),
+        Size = UDim2.new(0.47, 0, 1, 0),
+        BackgroundColor3 = self.Theme.DarkContrast,
+        BorderSizePixel = 0,
+        AutoButtonColor = false,
+        Font = Enum.Font.GothamSemibold,
+        Text = "Get Key",
+        TextColor3 = self.Theme.TextColor,
+        TextSize = 12,
+        ZIndex = 93,
+    })
+    create("UICorner", getKeyBtn, { CornerRadius = UDim.new(0, 6) })
+    local getKeyStroke = create("UIStroke", getKeyBtn, {
+        Color = self.Theme.LightContrast,
+        Thickness = 1,
+        Transparency = 0.25,
+    })
+
+    local confirmBtn = create("TextButton", btnRow, {
+        Name = "ConfirmButton",
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, 0, 0, 0),
+        Size = UDim2.new(0.5, 0, 1, 0),
+        BackgroundColor3 = self.Theme.ModernAccent,
+        BorderSizePixel = 0,
+        AutoButtonColor = false,
+        Font = Enum.Font.GothamBold,
+        Text = "Confirm",
+        TextColor3 = Color3.fromRGB(255, 255, 255),
+        TextSize = 12,
+        ZIndex = 93,
+    })
+    create("UICorner", confirmBtn, { CornerRadius = UDim.new(0, 6) })
+
+    local closed = false
+    local checking = false
+
+    local function closePopup(verifiedKey)
+        if closed then return end
+        closed = true
+        self._overlays[backdrop] = nil
+        tween(cardScale, 0.16, { Scale = 0.9 }, nil, nil, self)
+        tween(backdrop, 0.18, { BackgroundTransparency = 1 }, nil, nil, self)
+        task.delay(0.19, function()
+            if backdrop and backdrop.Parent then backdrop:Destroy() end
+            if verifiedKey then unlock(verifiedKey) end
+        end)
+    end
+
+    local function shakeCard()
+        local basePos = UDim2.fromScale(0.5, 0.5)
+        for _, ox in ipairs({ -8, 8, -5, 5, 0 }) do
+            if closed or not card.Parent then break end
+            tween(card, 0.045, { Position = UDim2.new(0.5, ox, 0.5, 0) }, nil, nil, self)
+            task.wait(0.05)
+        end
+        if not closed and card.Parent then card.Position = basePos end
+    end
+
+    -- Optional Close button
+    if dismissable then
+        local closeBtn = create("TextButton", card, {
+            Name = "CloseKeyPopup",
+            AnchorPoint = Vector2.new(1, 0),
+            Position = UDim2.new(1, -14, 0, 14),
+            Size = UDim2.new(0, 24, 0, 24),
+            BackgroundColor3 = self.Theme.DarkContrast,
+            BorderSizePixel = 0,
+            AutoButtonColor = false,
+            Font = Enum.Font.GothamBold,
+            Text = "X",
+            TextColor3 = self.Theme.TextColor,
+            TextSize = 11,
+            ZIndex = 94,
+        })
+        create("UICorner", closeBtn, { CornerRadius = UDim.new(0, 5) })
+        self:_connect(closeBtn.Activated, function() closePopup(nil) end)
+    end
+
+    -- Focus glow animation
+    self:_connect(keyBox.Focused, function()
+        tween(inputStroke, 0.16, { Color = self.Theme.ModernAccent, Transparency = 0 }, nil, nil, self)
+    end)
+    self:_connect(keyBox.FocusLost, function()
+        tween(inputStroke, 0.16, { Color = self.Theme.LightContrast, Transparency = 0.25 }, nil, nil, self)
+    end)
+
+    -- Hover animations
+    self:_connect(getKeyBtn.MouseEnter, function()
+        tween(getKeyBtn, 0.14, { BackgroundColor3 = self.Theme.LightContrast }, nil, nil, self)
+        tween(getKeyStroke, 0.14, { Color = self.Theme.ModernAccent, Transparency = 0.2 }, nil, nil, self)
+    end)
+    self:_connect(getKeyBtn.MouseLeave, function()
+        tween(getKeyBtn, 0.14, { BackgroundColor3 = self.Theme.DarkContrast }, nil, nil, self)
+        tween(getKeyStroke, 0.14, { Color = self.Theme.LightContrast, Transparency = 0.25 }, nil, nil, self)
+    end)
+    self:_connect(confirmBtn.MouseEnter, function()
+        tween(confirmBtn, 0.14, { BackgroundTransparency = 0.12 }, nil, nil, self)
+    end)
+    self:_connect(confirmBtn.MouseLeave, function()
+        tween(confirmBtn, 0.14, { BackgroundTransparency = 0 }, nil, nil, self)
+    end)
+
+    -- Get Key handler (copies link to clipboard)
+    self:_connect(getKeyBtn.Activated, function()
+        getKeyBtn.TextSize = 13
+        tween(getKeyBtn, 0.16, { TextSize = 12 }, nil, nil, self)
+        if type(getKeyUrl) ~= "string" or getKeyUrl == "" then
+            setStatus("No Get Key link configured.", SEMANTIC.Warn)
+            return
+        end
+        local clipFn = (type(setclipboard) == "function" and setclipboard)
+            or (type(toclipboard) == "function" and toclipboard)
+        if clipFn then
+            pcall(clipFn, getKeyUrl)
+            setStatus("Key link copied! Open it in your browser.", SEMANTIC.Success)
+            if self.Notify then
+                self:Notify({ title = "Link Copied", text = "Paste link in browser to get your key.", duration = 2.5 })
+            end
+        else
+            keyBox.Text = getKeyUrl
+            setStatus("Copy link above to open in browser.", SEMANTIC.Info)
+        end
+    end)
+
+    -- Confirm handler (validates key + animations)
+    local function submitKey()
+        if checking or closed then return end
+        checking = true
+        confirmBtn.Text = "Checking..."
+        setStatus("Verifying key...", SEMANTIC.Info)
+        task.spawn(function()
+            local ok, msg = checkKey(keyBox.Text)
+            if closed then return end
+            if ok then
+                local verified = trim(keyBox.Text)
+                saveKeyToDisk(verified)
+                confirmBtn.Text = "Verified!"
+                tween(confirmBtn, 0.18, { BackgroundColor3 = SEMANTIC.Success }, nil, nil, self)
+                tween(cardStroke, 0.18, { Color = SEMANTIC.Success, Transparency = 0.1 }, nil, nil, self)
+                setStatus(msg or "Key verified! Opening UI...", SEMANTIC.Success)
+                task.wait(0.45)
+                closePopup(verified)
+            else
+                checking = false
+                confirmBtn.Text = "Confirm"
+                tween(inputStroke, 0.14, { Color = SEMANTIC.Danger, Transparency = 0 }, nil, nil, self)
+                setStatus(msg or "Invalid key.", SEMANTIC.Danger)
+                if onFail then safeCall(onFail, msg) end
+                shakeCard()
+                task.delay(0.8, function()
+                    if not closed and inputStroke and inputStroke.Parent then
+                        tween(inputStroke, 0.2, { Color = self.Theme.LightContrast, Transparency = 0.25 }, nil, nil, self)
+                    end
+                end)
+            end
+        end)
+    end
+    self:_connect(confirmBtn.Activated, submitKey)
+    self:_connect(keyBox.FocusLost, function(enterPressed)
+        if enterPressed then submitKey() end
+    end)
+
+    -- Opening pop-in animation
+    tween(backdrop, 0.22, { BackgroundTransparency = 0.45 }, nil, nil, self)
+    tween(cardScale, 0.24, { Scale = 1 }, nil, nil, self)
+
+    return {
+        Instance = backdrop,
+        Close = function() closePopup(nil) end,
+        SetStatus = setStatus,
+    }
+end
 
 return Venyx
