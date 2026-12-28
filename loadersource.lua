@@ -130,7 +130,7 @@ local DEFAULT_THEME = {
     LightContrast = Color3.fromRGB(19, 23, 30),
     DarkContrast = Color3.fromRGB(9, 11, 15),
     TextColor = Color3.fromRGB(238, 243, 252),
-    ModernAccent = Color3.fromRGB(59, 130, 246),
+    ModernAccent = Color3.fromRGB(255, 255, 255),
 }
 
 -- [OPT:UX] Built-in Venyx theme presets (applied via O(K) _themeBuckets).
@@ -1865,14 +1865,13 @@ function UI:addPage(titleOrOptions, icon)
     -- the original 26px navigation row or its ImageSlice-based visual language.
     local indicator = create("Frame", nav, {
         Name = "ActiveIndicator",
-        BackgroundColor3 = self.Theme.ModernAccent,
+        BackgroundColor3 = Color3.fromRGB(255, 255, 255),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
         Position = UDim2.new(0, 5, 0.5, -7),
         Size = UDim2.new(0, 2, 0, 14),
         ZIndex = 6,
     })
-    self:_bindTheme(indicator, "BackgroundColor3", "ModernAccent")
 
     -- Icons disabled for clean text-only sidebar (pageIcon accepted for API compatibility)
     local image = nil
@@ -2492,13 +2491,13 @@ function Section:addButton(titleOrOptions, callback)
         if not flashStroke then
             flashStroke = create("UIStroke", button, {
                 Name = "PressGlowStroke",
-                Color = ui.Theme.ModernAccent,
+                Color = Color3.fromRGB(255, 255, 255),
                 Thickness = 1.5,
                 Transparency = 1,
                 ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
             })
         end
-        flashStroke.Color = ui.Theme.ModernAccent
+        flashStroke.Color = Color3.fromRGB(255, 255, 255)
         flashStroke.Transparency = 0
         tween(flashStroke, 0.35, { Transparency = 1 })
 
@@ -2593,7 +2592,7 @@ function Section:addToggle(titleOrOptions, defaultValue, callback)
         Size = UDim2.new(1, -22, 1, -4),
         ZIndex = 2,
         Image = VENYX_MODULE_IMAGE,
-        ImageColor3 = value and ui.Theme.ModernAccent or ui.Theme.TextColor,
+        ImageColor3 = ui.Theme.TextColor,
         ScaleType = Enum.ScaleType.Slice,
         SliceCenter = VENYX_MODULE_SLICE,
     })
@@ -2610,7 +2609,7 @@ function Section:addToggle(titleOrOptions, defaultValue, callback)
             or UDim2.new(0, 2, 0.5, -6)
 
         -- [OPT:UX] Toggle knob smoothly animates to green when ON and back to Theme.TextColor when OFF.
-        local targetKnobColor = nextValue and ui.Theme.ModernAccent or ui.Theme.TextColor
+        local targetKnobColor = Color3.fromRGB(255, 255, 255)
         tween(knob, 0.2, {
             Size = UDim2.new(1, -22, 1, -9),
             Position = destination + UDim2.new(0, 0, 0, 2.5),
@@ -2668,7 +2667,7 @@ function Section:addToggle(titleOrOptions, defaultValue, callback)
 
     -- [OPT:GPU] Snap knob to initial state directly without spawning 2 unnecessary startup tweens.
     knob.Position = value and UDim2.new(0, 20, 0.5, -6) or UDim2.new(0, 2, 0.5, -6)
-    knob.ImageColor3 = value and ui.Theme.ModernAccent or ui.Theme.TextColor
+    knob.ImageColor3 = Color3.fromRGB(255, 255, 255)
 
     handle:_track(row.MouseButton1Click:Connect(function()
         handle:Set(not value)
@@ -4076,17 +4075,8 @@ function Venyx.new(options)
     self:_connect(maxBtn.Activated, function() self:ToggleMaximise() end)
     self:_connect(closeBtn.Activated, function() self:toggle(false) end)
 
-    local signatureLine = create("Frame", topbar, {
-        Name = "ModernSignatureLine",
-        BackgroundColor3 = self.Theme.ModernAccent,
-        BackgroundTransparency = 0.34,
-        BorderSizePixel = 0,
-        Position = UDim2.new(0, 12, 1, -1),
-        Size = UDim2.new(0, 26, 0, 1),
-        ZIndex = 8,
-    })
-    self:_bindTheme(signatureLine, "BackgroundColor3", "ModernAccent")
-    self._signatureLine = signatureLine
+    -- Subtitle accent bar removed
+    self._signatureLine = nil
 
     local dragArea = create("TextButton", topbar, {
         Name = "DragArea",
@@ -9717,13 +9707,14 @@ function UI:ShowKeySystem(options)
                 local verified = trim(keyBox.Text)
                 saveKeyToDisk(verified)
                 confirmBtn.Text = "Verified"
-                setStatus(msg or "Key verified! Opening UI...", MONO_WHITE)
+                tween(confirmBtn, 0.16, { BackgroundColor3 = Color3.fromRGB(68, 214, 118), TextColor3 = Color3.fromRGB(12, 12, 12) }, nil, nil, self)
+                setStatus(msg or "Key verified! Opening UI...", Color3.fromRGB(68, 214, 118))
                 task.wait(0.38)
                 destroyPopup(verified)
             else
                 checking = false
                 confirmBtn.Text = "Confirm"
-                setStatus(msg or "Invalid key.", MONO_WHITE)
+                setStatus(msg or "Invalid key.", Color3.fromRGB(235, 87, 87))
                 if onFail then safeCall(onFail, msg) end
                 shakeCard()
             end
