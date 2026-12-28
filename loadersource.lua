@@ -1,4 +1,3 @@
-
 -- Venyx Modded (Single-File Merged Build)
 -- Merged from latest: core.lua + service.lua + virtual.lua + extra.lua
 -- Fixed: virtual dropdown popup UIScale math + diagnostic warnings.
@@ -6914,15 +6913,17 @@ return function(Venyx, ctx)
             })
             local sliderFill = create("ImageLabel", sliderTrack, {
                 Name = "Fill",
-                Size = UDim2.new(0, 0, 1, 0),
+                AnchorPoint = Vector2.new(0, 0.5),
+                Position = UDim2.new(0, 0, 0.5, 0),
+                Size = UDim2.new(0, 0, 0, 4),
                 BackgroundTransparency = 1,
                 Image = VENYX_MODULE_IMAGE,
-                ImageColor3 = ui.Theme.ModernAccent,
+                ImageColor3 = ui.Theme.TextColor,
                 ScaleType = Enum.ScaleType.Slice,
                 SliceCenter = VENYX_MODULE_SLICE,
                 ZIndex = 5,
             })
-            ui:_bindTheme(sliderFill, "ImageColor3", "ModernAccent")
+            ui:_bindTheme(sliderFill, "ImageColor3", "TextColor")
 
             -- Textbox pill (AnchorPoint (1,0.5) paired with Position (1,-10,0.5,0))
             local tbBg = create("ImageLabel", row, {
@@ -7108,15 +7109,30 @@ return function(Venyx, ctx)
                 if it.kind == "toggle" then
                     it.value = not (it.value == true)
                     local on = it.value == true
-                    tween(toggleKnob, 0.12, {
-                        Position = on and UDim2.new(1, -20, 0.5, 0) or UDim2.new(0, 2, 0.5, 0),
-                        ImageColor3 = on and ui.Theme.ModernAccent or ui.Theme.TextColor,
+                    it._animTok = (it._animTok or 0) + 1
+                    local thisTok = it._animTok
+                    local dest = on and UDim2.new(0, 20, 0.5, 0) or UDim2.new(0, 2, 0.5, 0)
+                    local targetColor = on and ui.Theme.ModernAccent or ui.Theme.TextColor
+                    tween(toggleKnob, 0.2, {
+                        Size = UDim2.new(1, -22, 1, -9),
+                        Position = dest,
+                        ImageColor3 = targetColor,
                     }, nil, nil, ui)
+                    task.delay(0.1, function()
+                        if it._animTok ~= thisTok or slot.item ~= it or not toggleKnob.Parent then return end
+                        tween(toggleKnob, 0.1, {
+                            Size = UDim2.new(1, -22, 1, -4),
+                            Position = dest,
+                            ImageColor3 = targetColor,
+                        }, nil, nil, ui)
+                    end)
                     if it.flag then ui:_onControlUserChanged(it.flag, it.value) end
                     safeCall(it.callback, it.value)
                 elseif it.kind == "button" then
                     stroke.Transparency = 0
                     tween(stroke, 0.35, { Transparency = 1 }, nil, nil, ui)
+                    titleLbl.TextSize = 14
+                    tween(titleLbl, 0.2, { TextSize = 12 }, nil, nil, ui)
                     safeCall(it.callback)
                 elseif it.kind == "dropdown" then
                     local list = it.list or {}
@@ -7167,7 +7183,15 @@ return function(Venyx, ctx)
                         relY = math.max(6, (rowAbsPos.Y - hostAbsPos.Y) * invScale - popH - 2)
                     end
                     pop.Position = UDim2.new(0, relX, 0, relY)
-                    pop.Size = UDim2.new(0, math.max(120, rowAbsSize.X * invScale), 0, popH)
+                    local popW = math.max(120, rowAbsSize.X * invScale)
+                    pop.Size = UDim2.new(0, popW, 0, 0)
+                    tween(dropArrow, 0.18, { Rotation = 180 }, nil, nil, ui)
+                    tween(pop, 0.16, { Size = UDim2.new(0, popW, 0, popH) }, nil, nil, ui)
+                    pop.Destroying:Once(function()
+                        if slot.item == it and dropArrow and dropArrow.Parent then
+                            tween(dropArrow, 0.16, { Rotation = 0 }, nil, nil, ui)
+                        end
+                    end)
                     local sc = create("ScrollingFrame", pop, {
                         BackgroundTransparency = 1,
                         BorderSizePixel = 0,
@@ -7388,8 +7412,8 @@ return function(Venyx, ctx)
                         else
                             if it.value == val then return end
                             it.value = val
-                            sliderFill.Position = UDim2.new(0, 0, 0, 0)
-                            sliderFill.Size = UDim2.new(alpha, 0, 1, 0)
+                            sliderFill.Position = UDim2.new(0, 0, 0.5, 0)
+                            sliderFill.Size = UDim2.new(alpha, 0, 0, 4)
                             valueLbl.Text = tostring(val)
                             if it.flag then ui:_onControlUserChanged(it.flag, val) end
                             safeCall(it.callback, val)
@@ -7432,8 +7456,11 @@ return function(Venyx, ctx)
             slot.valueLbl.Visible = false
             slot.valueLbl.TextTransparency = 0
             slot.dropArrow.Visible = false
+            slot.dropArrow.Rotation = 0
+            slot.title.TextSize = 12
+            slot.toggleKnob.Size = UDim2.new(1, -22, 1, -4)
             slot.sliderTrack.Visible = false
-            slot.sliderFill.Position = UDim2.new(0, 0, 0, 0)
+            slot.sliderFill.Position = UDim2.new(0, 0, 0.5, 0)
             slot.tbBg.Visible = false
             slot.sepLine.Visible = false
             slot.descLbl.Visible = false
@@ -7474,7 +7501,7 @@ return function(Venyx, ctx)
                 slot.sliderTrack.Visible = true
                 local span = math.max(0.0001, it.max - it.min)
                 local alpha = math.clamp((tonumber(it.value) - it.min) / span, 0, 1)
-                slot.sliderFill.Size = UDim2.new(alpha, 0, 1, 0)
+                slot.sliderFill.Size = UDim2.new(alpha, 0, 0, 4)
             elseif it.kind == "textbox" then
                 slot.row.ImageTransparency = 0
                 slot.title.Size = UDim2.new(1, -135, 1, 0)
