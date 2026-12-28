@@ -6766,10 +6766,11 @@ return function(Venyx, ctx)
         section._vExplicitHeight = explicitVpH ~= nil
         section._vMaxViewportHeight = math.max(120, explicitVpH or 280)
         section._vViewportHeight = explicitVpH and math.max(120, explicitVpH) or 32
-        section._vPool = {}
-        section._vActive = {}
+        section._vActive = {} -- [idx] = { wrapper, handle, item, sizeConn }
         section._vActiveCount = 0
         section._vUpdateQueued = false
+        section._vCanvasDirty = false
+        section._vExpandedIdx = nil
 
         local vpFrame = create("ScrollingFrame", content, {
             Name = "VirtualViewport",
@@ -6785,17 +6786,23 @@ return function(Venyx, ctx)
         })
         ui:_bindTheme(vpFrame, "ScrollBarImageColor3", "LightContrast")
         section._vViewport = vpFrame
-
-        ui._virtualSections = ui._virtualSections or {}
         ui._virtualSections[section] = true
 
         local function defaultHeightForKind(kind)
-            if kind == "label" then return 22
-            elseif kind == "separator" then return 10
-            elseif kind == "paragraph" then return 46
-            elseif kind == "slider" or kind == "rangeslider" then return 46
-            elseif kind == "dropdown" or kind == "segmented" or kind == "radiogroup" then return 34
-            else return 30 end
+            local k = tostring(kind or ""):lower()
+            if k == "separator" then return 10
+            elseif k == "label" then return 20
+            elseif k == "slider" or k == "animatedslider" or k == "rangeslider" then return 50
+            elseif k == "paragraph" then return 52
+            elseif k == "progressbar" then return 42
+            elseif k == "xypad" then return 120
+            elseif k == "console" then return 120
+            elseif k == "virtuallist" then return 140
+            elseif k == "radiogroup" then return 96
+            elseif k == "playerpicker" then return 64
+            elseif k == "colorpicker" then return 30
+            end
+            return 30
         end
 
         local function findFirstVisible(items, targetY)
@@ -6813,806 +6820,165 @@ return function(Venyx, ctx)
             return ans
         end
 
-        local function createVirtualRow()
-            local row = create("ImageButton", vpFrame, {
-                Name = "VRow",
-                BackgroundTransparency = 1,
-                BorderSizePixel = 0,
-                AutoButtonColor = false,
-                Visible = false,
-                Size = UDim2.new(1, -6, 0, 30),
-                Image = VENYX_MODULE_IMAGE,
-                ImageColor3 = ui.Theme.DarkContrast,
-                ScaleType = Enum.ScaleType.Slice,
-                SliceCenter = VENYX_MODULE_SLICE,
-                ClipsDescendants = true,
-                ZIndex = 3,
-            })
-            ui:_bindTheme(row, "ImageColor3", "DarkContrast")
-            local stroke = create("UIStroke", row, {
-                Name = "FlashStroke",
-                Color = ui.Theme.ModernAccent,
-                Thickness = 1.2,
-                Transparency = 1,
-                ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-            })
-            local titleLbl = makeText(row, "", 12, ui.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
-            titleLbl.Name = "Title"
-            titleLbl.AnchorPoint = Vector2.new(0, 0.5)
-            titleLbl.Position = UDim2.new(0, 10, 0.5, 0)
-            titleLbl.Size = UDim2.new(1, -110, 1, 0)
-            titleLbl.TextTruncate = Enum.TextTruncate.AtEnd
-            titleLbl.TextTransparency = 0.1
-            titleLbl.ZIndex = 4
-            ui:_bindTheme(titleLbl, "TextColor3", "TextColor")
-
-            -- Toggle visual (Classic Venyx pill + knob)
-            local toggleOuter = create("ImageLabel", row, {
-                Name = "ToggleTrack",
-                AnchorPoint = Vector2.new(1, 0.5),
-                Position = UDim2.new(1, -10, 0.5, 0),
-                Size = UDim2.new(0, 40, 0, 16),
-                BackgroundTransparency = 1,
-                Image = VENYX_MODULE_IMAGE,
-                ImageColor3 = ui.Theme.LightContrast,
-                ScaleType = Enum.ScaleType.Slice,
-                SliceCenter = VENYX_MODULE_SLICE,
-                Visible = false,
-                ZIndex = 4,
-            })
-            local toggleKnob = create("ImageLabel", toggleOuter, {
-                Name = "Knob",
-                AnchorPoint = Vector2.new(0, 0.5),
-                Position = UDim2.new(0, 2, 0.5, 0),
-                Size = UDim2.new(1, -22, 1, -4),
-                BackgroundTransparency = 1,
-                Image = VENYX_MODULE_IMAGE,
-                ImageColor3 = Color3.fromRGB(255, 255, 255),
-                ScaleType = Enum.ScaleType.Slice,
-                SliceCenter = VENYX_MODULE_SLICE,
-                ZIndex = 5,
-            })
-
-            -- Value badge / Dropdown button text
-            local valueLbl = makeText(row, "", 11, ui.Theme.TextColor, Enum.Font.GothamSemibold, Enum.TextXAlignment.Right)
-            valueLbl.Name = "ValueLabel"
-            valueLbl.AnchorPoint = Vector2.new(1, 0.5)
-            valueLbl.Position = UDim2.new(1, -10, 0.5, 0)
-            valueLbl.Size = UDim2.new(0, 100, 0, 20)
-            valueLbl.TextTruncate = Enum.TextTruncate.AtEnd
-            valueLbl.Visible = false
-            valueLbl.ZIndex = 4
-            ui:_bindTheme(valueLbl, "TextColor3", "TextColor")
-
-            -- Real Venyx dropdown chevron arrow (no ASCII 'v' text)
-            local dropArrow = create("ImageLabel", row, {
-                Name = "Arrow",
-                BackgroundTransparency = 1,
-                AnchorPoint = Vector2.new(1, 0.5),
-                Position = UDim2.new(1, -10, 0.5, 0),
-                Size = UDim2.new(0, 10, 0, 10),
-                Image = "rbxassetid://5012539403",
-                ImageColor3 = ui.Theme.TextColor,
-                Visible = false,
-                ZIndex = 4,
-            })
-            ui:_bindTheme(dropArrow, "ImageColor3", "TextColor")
-
-            -- Slider track + fill (exact original 16px Venyx bar)
-            local sliderTrack = create("ImageLabel", row, {
-                Name = "SliderTrack",
-                Position = UDim2.new(0, 10, 0, 28),
-                Size = UDim2.new(1, -20, 0, 16),
-                BackgroundTransparency = 1,
-                Image = VENYX_MODULE_IMAGE,
-                ImageColor3 = ui.Theme.LightContrast,
-                ScaleType = Enum.ScaleType.Slice,
-                SliceCenter = VENYX_MODULE_SLICE,
-                Visible = false,
-                ZIndex = 4,
-            })
-            local sliderFill = create("ImageLabel", sliderTrack, {
-                Name = "Fill",
-                AnchorPoint = Vector2.new(0, 0.5),
-                Position = UDim2.new(0, 0, 0.5, 0),
-                Size = UDim2.new(0, 0, 0, 4),
-                BackgroundTransparency = 1,
-                Image = VENYX_MODULE_IMAGE,
-                ImageColor3 = ui.Theme.TextColor,
-                ScaleType = Enum.ScaleType.Slice,
-                SliceCenter = VENYX_MODULE_SLICE,
-                ZIndex = 5,
-            })
-            ui:_bindTheme(sliderFill, "ImageColor3", "TextColor")
-
-            -- Textbox pill (AnchorPoint (1,0.5) paired with Position (1,-10,0.5,0))
-            local tbBg = create("ImageLabel", row, {
-                Name = "TextboxPill",
-                AnchorPoint = Vector2.new(1, 0.5),
-                Position = UDim2.new(1, -10, 0.5, 0),
-                Size = UDim2.new(0, 110, 0, 18),
-                BackgroundTransparency = 1,
-                Image = VENYX_MODULE_IMAGE,
-                ImageColor3 = ui.Theme.LightContrast,
-                ScaleType = Enum.ScaleType.Slice,
-                SliceCenter = VENYX_MODULE_SLICE,
-                Visible = false,
-                ZIndex = 4,
-            })
-            local tbInput = create("TextBox", tbBg, {
-                Name = "Input",
-                BackgroundTransparency = 1,
-                Size = UDim2.new(1, -10, 1, 0),
-                Position = UDim2.new(0, 5, 0, 0),
-                ClearTextOnFocus = false,
-                Font = Enum.Font.Gotham,
-                Text = "",
-                TextColor3 = ui.Theme.TextColor,
-                TextSize = 11,
-                TextTruncate = Enum.TextTruncate.AtEnd,
-                ZIndex = 5,
-            })
-            ui:_bindTheme(tbInput, "TextColor3", "TextColor")
-
-            -- Separator line
-            local sepLine = create("Frame", row, {
-                Name = "SepLine",
-                AnchorPoint = Vector2.new(0.5, 0.5),
-                Position = UDim2.fromScale(0.5, 0.5),
-                Size = UDim2.new(1, -20, 0, 1),
-                BackgroundColor3 = ui.Theme.LightContrast,
-                BorderSizePixel = 0,
-                Visible = false,
-                ZIndex = 4,
-            })
-            ui:_bindTheme(sepLine, "BackgroundColor3", "LightContrast")
-
-            -- Paragraph description
-            local descLbl = makeText(row, "", 10, ui.Theme.TextColor, Enum.Font.Gotham, Enum.TextXAlignment.Left)
-            descLbl.Name = "Desc"
-            descLbl.Position = UDim2.new(0, 10, 0, 20)
-            descLbl.Size = UDim2.new(1, -20, 0, 22)
-            descLbl.TextTransparency = 0.25
-            descLbl.TextWrapped = true
-            descLbl.TextYAlignment = Enum.TextYAlignment.Top
-            descLbl.Visible = false
-            descLbl.ZIndex = 4
-            ui:_bindTheme(descLbl, "TextColor3", "TextColor")
-
-            -- Badge / Keybind / Segmented pill
-            local pillBg = create("Frame", row, {
-                Name = "Pill",
-                AnchorPoint = Vector2.new(1, 0.5),
-                Position = UDim2.new(1, -10, 0.5, 0),
-                Size = UDim2.new(0, 86, 0, 20),
-                BackgroundColor3 = ui.Theme.LightContrast,
-                BorderSizePixel = 0,
-                Visible = false,
-                ZIndex = 4,
-            })
-            create("UICorner", pillBg, { CornerRadius = UDim.new(0, 5) })
-            local pillLbl = makeText(pillBg, "", 10, ui.Theme.TextColor, Enum.Font.GothamSemibold, Enum.TextXAlignment.Center)
-            pillLbl.Size = UDim2.fromScale(1, 1)
-            pillLbl.TextTruncate = Enum.TextTruncate.AtEnd
-            pillLbl.ZIndex = 5
-
-            -- Color swatch
-            local colorSwatch = create("Frame", row, {
-                Name = "ColorSwatch",
-                AnchorPoint = Vector2.new(1, 0.5),
-                Position = UDim2.new(1, -10, 0.5, 0),
-                Size = UDim2.new(0, 26, 0, 16),
-                BackgroundColor3 = ui.Theme.ModernAccent,
-                BorderSizePixel = 0,
-                Visible = false,
-                ZIndex = 4,
-            })
-            create("UICorner", colorSwatch, { CornerRadius = UDim.new(0, 4) })
-            applyHairlineStroke(colorSwatch, 0.75)
-
-            -- Stepper (- / val / +)
-            local stepWrap = create("Frame", row, {
-                Name = "Stepper",
-                AnchorPoint = Vector2.new(1, 0.5),
-                Position = UDim2.new(1, -10, 0.5, 0),
-                Size = UDim2.new(0, 96, 0, 20),
-                BackgroundTransparency = 1,
-                Visible = false,
-                ZIndex = 4,
-            })
-            local stepMinus = create("TextButton", stepWrap, {
-                Name = "Minus",
-                Size = UDim2.new(0, 22, 1, 0),
-                BackgroundColor3 = ui.Theme.LightContrast,
-                BorderSizePixel = 0,
-                AutoButtonColor = false,
-                Font = Enum.Font.GothamBold,
-                Text = "-",
-                TextColor3 = ui.Theme.TextColor,
-                TextSize = 13,
-                ZIndex = 5,
-            })
-            create("UICorner", stepMinus, { CornerRadius = UDim.new(0, 4) })
-            local stepVal = makeText(stepWrap, "0", 11, ui.Theme.TextColor, Enum.Font.GothamSemibold, Enum.TextXAlignment.Center)
-            stepVal.Position = UDim2.new(0, 24, 0, 0)
-            stepVal.Size = UDim2.new(1, -48, 1, 0)
-            stepVal.ZIndex = 5
-            local stepPlus = create("TextButton", stepWrap, {
-                Name = "Plus",
-                AnchorPoint = Vector2.new(1, 0),
-                Position = UDim2.new(1, 0, 0, 0),
-                Size = UDim2.new(0, 22, 1, 0),
-                BackgroundColor3 = ui.Theme.LightContrast,
-                BorderSizePixel = 0,
-                AutoButtonColor = false,
-                Font = Enum.Font.GothamBold,
-                Text = "+",
-                TextColor3 = ui.Theme.TextColor,
-                TextSize = 13,
-                ZIndex = 5,
-            })
-            create("UICorner", stepPlus, { CornerRadius = UDim.new(0, 4) })
-            ui:_bindTheme(stepVal, "TextColor3", "TextColor")
-
-            -- HoldButton progress fill
-            local holdFill = create("Frame", row, {
-                Name = "HoldFill",
-                Size = UDim2.new(0, 0, 1, 0),
-                BackgroundColor3 = ui.Theme.ModernAccent,
-                BackgroundTransparency = 0.72,
-                BorderSizePixel = 0,
-                Visible = false,
-                ZIndex = 3,
-            })
-            ui:_bindTheme(holdFill, "BackgroundColor3", "ModernAccent")
-
-            local slot = {
-                row = row,
-                stroke = stroke,
-                title = titleLbl,
-                toggleOuter = toggleOuter,
-                toggleKnob = toggleKnob,
-                valueLbl = valueLbl,
-                dropArrow = dropArrow,
-                sliderTrack = sliderTrack,
-                sliderFill = sliderFill,
-                tbBg = tbBg,
-                tbInput = tbInput,
-                sepLine = sepLine,
-                descLbl = descLbl,
-                pillBg = pillBg,
-                pillLbl = pillLbl,
-                colorSwatch = colorSwatch,
-                stepWrap = stepWrap,
-                stepMinus = stepMinus,
-                stepVal = stepVal,
-                stepPlus = stepPlus,
-                holdFill = holdFill,
-                item = nil,
-                _dragging = false,
-                _conns = {},
-            }
-
-            local COLOR_CYCLE = {
-                Color3.fromRGB(59, 130, 246),
-                Color3.fromRGB(68, 214, 118),
-                Color3.fromRGB(245, 176, 65),
-                Color3.fromRGB(235, 87, 87),
-                Color3.fromRGB(178, 122, 255),
-                Color3.fromRGB(102, 214, 232),
-            }
-
-            -- Single persistent Activated handler reads slot.item dynamically (zero connect/disconnect on recycle!)
-            ui:_connect(row.Activated, function()
-                local it = slot.item
-                if not it or ui._destroyed then return end
-                if it.kind == "toggle" then
-                    it.value = not (it.value == true)
-                    local on = it.value == true
-                    it._animTok = (it._animTok or 0) + 1
-                    local thisTok = it._animTok
-                    local dest = on and UDim2.new(0, 20, 0.5, 0) or UDim2.new(0, 2, 0.5, 0)
-                    local targetColor = on and ui.Theme.ModernAccent or ui.Theme.TextColor
-                    tween(toggleKnob, 0.2, {
-                        Size = UDim2.new(1, -22, 1, -9),
-                        Position = dest,
-                        ImageColor3 = targetColor,
-                    }, nil, nil, ui)
-                    task.delay(0.1, function()
-                        if it._animTok ~= thisTok or slot.item ~= it or not toggleKnob.Parent then return end
-                        tween(toggleKnob, 0.1, {
-                            Size = UDim2.new(1, -22, 1, -4),
-                            Position = dest,
-                            ImageColor3 = targetColor,
-                        }, nil, nil, ui)
-                    end)
-                    if it.flag then ui:_onControlUserChanged(it.flag, it.value) end
-                    safeCall(it.callback, it.value)
-                elseif it.kind == "button" then
-                    stroke.Transparency = 0
-                    tween(stroke, 0.35, { Transparency = 1 }, nil, nil, ui)
-                    titleLbl.TextSize = 14
-                    tween(titleLbl, 0.2, { TextSize = 12 }, nil, nil, ui)
-                    safeCall(it.callback)
-                elseif it.kind == "dropdown" then
-                    local list = it.list or {}
-                    if #list == 0 then
-                        warn("[Venyx VDrop] Empty list for:", tostring(it.title))
-                        return
-                    end
-                    local host = ui._main or ui._gui
-                    if not host then
-                        warn("[Venyx VDrop] Missing ui._main / ui._gui host")
-                        return
-                    end
-                    local oldPop = host:FindFirstChild("_VenyxVDropPopup")
-                    if oldPop then
-                        local wasSame = (oldPop:GetAttribute("OwnerRow") == tostring(it))
-                        oldPop:Destroy()
-                        if wasSame then return end
-                    end
-                    local pop = create("ImageLabel", host, {
-                        Name = "_VenyxVDropPopup",
-                        Active = true,
-                        BackgroundTransparency = 1,
-                        BorderSizePixel = 0,
-                        Image = VENYX_MODULE_IMAGE,
-                        ImageColor3 = ui.Theme.Background,
-                        ScaleType = Enum.ScaleType.Slice,
-                        SliceCenter = VENYX_MODULE_SLICE,
-                        ZIndex = 120,
-                        ClipsDescendants = true,
-                    })
-                    pop:SetAttribute("OwnerRow", tostring(it))
-                    applyHairlineStroke(pop, 0.72)
-                    local rowAbsPos = row.AbsolutePosition
-                    local rowAbsSize = row.AbsoluteSize
-                    local hostIsGuiObj = host:IsA("GuiObject")
-                    local hostAbsPos = hostIsGuiObj and host.AbsolutePosition or Vector2.zero
-                    local hostAbsSize = hostIsGuiObj and host.AbsoluteSize or Vector2.new(800, 600)
-                    local invScale = 1
-                    if host == ui._main and ui._scale and ui._scale.Scale > 0 then
-                        invScale = 1 / ui._scale.Scale
-                    end
-                    local rowH = 26
-                    local popH = math.min(#list * rowH + 8, 170)
-                    local relX = (rowAbsPos.X - hostAbsPos.X) * invScale
-                    local relY = (rowAbsPos.Y - hostAbsPos.Y + rowAbsSize.Y) * invScale + 2
-                    local scaledHostH = hostAbsSize.Y * invScale
-                    if relY + popH > scaledHostH - 6 then
-                        relY = math.max(6, (rowAbsPos.Y - hostAbsPos.Y) * invScale - popH - 2)
-                    end
-                    pop.Position = UDim2.new(0, relX, 0, relY)
-                    local popW = math.max(120, rowAbsSize.X * invScale)
-                    pop.Size = UDim2.new(0, popW, 0, 0)
-                    tween(dropArrow, 0.18, { Rotation = 180 }, nil, nil, ui)
-                    tween(pop, 0.16, { Size = UDim2.new(0, popW, 0, popH) }, nil, nil, ui)
-                    pop.Destroying:Once(function()
-                        if slot.item == it and dropArrow and dropArrow.Parent then
-                            tween(dropArrow, 0.16, { Rotation = 0 }, nil, nil, ui)
-                        end
-                    end)
-                    local sc = create("ScrollingFrame", pop, {
-                        BackgroundTransparency = 1,
-                        BorderSizePixel = 0,
-                        Position = UDim2.new(0, 4, 0, 4),
-                        Size = UDim2.new(1, -8, 1, -8),
-                        ScrollBarThickness = 3,
-                        ScrollBarImageColor3 = ui.Theme.LightContrast,
-                        CanvasSize = UDim2.new(0, 0, 0, #list * rowH),
-                        ZIndex = 121,
-                    })
-                    local ll = create("UIListLayout", sc, {
-                        SortOrder = Enum.SortOrder.LayoutOrder,
-                        Padding = UDim.new(0, 2),
-                    })
-                    for idx = 1, #list do
-                        local opt = list[idx]
-                        local ov = type(opt) == "table" and (opt.value ~= nil and opt.value or opt.title) or opt
-                        local ot = type(opt) == "table" and tostring(opt.title or ov) or tostring(ov)
-                        local isSel = (ov == it.value)
-                        local ob = create("TextButton", sc, {
-                            LayoutOrder = idx,
-                            Size = UDim2.new(1, -4, 0, rowH - 2),
-                            BackgroundColor3 = isSel and ui.Theme.ModernAccent or ui.Theme.DarkContrast,
-                            BackgroundTransparency = isSel and 0.2 or 0,
-                            BorderSizePixel = 0,
-                            AutoButtonColor = false,
-                            Font = isSel and Enum.Font.GothamSemibold or Enum.Font.Gotham,
-                            Text = "  " .. ot,
-                            TextColor3 = ui.Theme.TextColor,
-                            TextSize = 11,
-                            TextXAlignment = Enum.TextXAlignment.Left,
-                            ZIndex = 122,
-                        })
-                        create("UICorner", ob, { CornerRadius = UDim.new(0, 4) })
-                        local optConn
-                        optConn = ui:_connect(ob.Activated, function()
-                            it.value = ov
-                            if slot.item == it then
-                                valueLbl.Text = ot
-                            end
-                            if pop and pop.Parent then pop:Destroy() end
-                            if optConn then ui:_disconnectTracked(optConn); optConn = nil end
-                            if it.flag then ui:_onControlUserChanged(it.flag, it.value) end
-                            safeCall(it.callback, it.value)
-                        end)
-                        pop.Destroying:Once(function()
-                            if optConn then ui:_disconnectTracked(optConn); optConn = nil end
-                        end)
-                    end
-                    local scrollClose
-                    scrollClose = ui:_connect(vpFrame:GetPropertyChangedSignal("CanvasPosition"), function()
-                        if pop and pop.Parent then pop:Destroy() end
-                        if scrollClose then ui:_disconnectTracked(scrollClose); scrollClose = nil end
-                    end)
-                    local _ = ll
-                elseif it.kind == "segmented" or it.kind == "radiogroup" then
-                    local list = it.list or {}
-                    if #list > 0 then
-                        local curIdx = 0
-                        for idx = 1, #list do
-                            local opt = list[idx]
-                            local ov = type(opt) == "table" and (opt.value ~= nil and opt.value or opt.title) or opt
-                            if ov == it.value then curIdx = idx break end
-                        end
-                        local nextIdx = (curIdx % #list) + 1
-                        local nextOpt = list[nextIdx]
-                        local nextVal = type(nextOpt) == "table" and (nextOpt.value ~= nil and nextOpt.value or nextOpt.title) or nextOpt
-                        local nextTxt = type(nextOpt) == "table" and tostring(nextOpt.title or nextVal) or tostring(nextVal)
-                        it.value = nextVal
-                        pillLbl.Text = (it.kind == "radiogroup" and "● " or "") .. nextTxt
-                        if it.flag then ui:_onControlUserChanged(it.flag, it.value) end
-                        safeCall(it.callback, it.value)
-                    end
-                elseif it.kind == "badge" then
-                    local states = {
-                        { text = "Running", color = SEMANTIC.Success },
-                        { text = "Idle", color = SEMANTIC.Idle },
-                        { text = "Warning", color = SEMANTIC.Warn },
-                        { text = "Error", color = SEMANTIC.Danger },
-                    }
-                    it._bIdx = ((it._bIdx or 0) % #states) + 1
-                    local st = states[it._bIdx]
-                    it.value = st.text
-                    pillLbl.Text = st.text
-                    pillBg.BackgroundColor3 = st.color
-                    if it.flag then ui:_onControlUserChanged(it.flag, it.value) end
-                    safeCall(it.callback, it.value)
-                elseif it.kind == "colorpicker" then
-                    it._cIdx = ((it._cIdx or 0) % #COLOR_CYCLE) + 1
-                    it.value = COLOR_CYCLE[it._cIdx]
-                    colorSwatch.BackgroundColor3 = it.value
-                    if it.flag then ui:_onControlUserChanged(it.flag, it.value) end
-                    safeCall(it.callback, it.value)
-                elseif it.kind == "keybind" then
-                    pillLbl.Text = "..."
-                    local kConn
-                    kConn = ui:_connect(UserInputService.InputBegan, function(inp, gp)
-                        if gp then return end
-                        if inp.UserInputType == Enum.UserInputType.Keyboard and inp.KeyCode ~= Enum.KeyCode.Unknown then
-                            if kConn then ui:_disconnectTracked(kConn); kConn = nil end
-                            it.value = inp.KeyCode
-                            if slot.item == it then pillLbl.Text = inp.KeyCode.Name end
-                            if it.flag then ui:_onControlUserChanged(it.flag, it.value) end
-                            safeCall(it.callback, it.value)
-                        end
-                    end)
+        local function unmountSlot(idx)
+            local slot = section._vActive[idx]
+            if not slot then return end
+            section._vActive[idx] = nil
+            section._vActiveCount = math.max(0, section._vActiveCount - 1)
+            if section._vExpandedIdx == idx then section._vExpandedIdx = nil end
+            if slot.sizeConn then
+                pcall(function() slot.sizeConn:Disconnect() end)
+                slot.sizeConn = nil
+            end
+            local h = slot.handle
+            local it = slot.item
+            if h and not h._destroyed and type(h.Get) == "function" then
+                local ok, liveVal = pcall(h.Get, h)
+                if ok and liveVal ~= nil then
+                    it.value = liveVal
+                    if it.flag then ui._state[it.flag] = liveVal end
                 end
-            end)
-
-            ui:_connect(stepMinus.Activated, function()
-                local it = slot.item
-                if not it or it.kind ~= "stepper" or ui._destroyed then return end
-                local prev = tonumber(it.value) or it.min
-                local v = math.clamp(prev - (it.step or 1), it.min, it.max)
-                if v == prev then return end
-                it.value = v
-                stepVal.Text = tostring(v)
-                if it.flag then ui:SetState(it.flag, v, true) end
-                safeCall(it.callback, v)
-            end)
-            ui:_connect(stepPlus.Activated, function()
-                local it = slot.item
-                if not it or it.kind ~= "stepper" or ui._destroyed then return end
-                local prev = tonumber(it.value) or it.min
-                local v = math.clamp(prev + (it.step or 1), it.min, it.max)
-                if v == prev then return end
-                it.value = v
-                stepVal.Text = tostring(v)
-                if it.flag then ui:SetState(it.flag, v, true) end
-                safeCall(it.callback, v)
-            end)
-            ui:_connect(tbInput.FocusLost, function()
-                local it = slot.item
-                if not it or ui._destroyed then return end
-                if it.kind == "textbox" then
-                    if it.value ~= tbInput.Text then
-                        it.value = tbInput.Text
-                        if it.flag then ui:_onControlUserChanged(it.flag, it.value) end
-                        safeCall(it.callback, it.value)
-                    end
-                elseif it.kind == "numberinput" then
-                    local num = tonumber(tbInput.Text)
-                    if num then
-                        num = math.clamp(num, it.min, it.max)
-                        it.value = num
-                        tbInput.Text = tostring(num)
-                        if it.flag then ui:SetState(it.flag, num, true) end
-                        safeCall(it.callback, num, it.unit)
-                    else
-                        tbInput.Text = tostring(it.value or it.min)
-                    end
-                end
-            end)
-
-            ui:_connect(row.InputBegan, function(inp)
-                local it = slot.item
-                if not it or ui._destroyed then return end
-                if it.kind == "holdbutton" then
-                    if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-                        local token = (it._holdTok or 0) + 1
-                        it._holdTok = token
-                        holdFill.Visible = true
-                        holdFill.Size = UDim2.new(0, 0, 1, 0)
-                        local dur = tonumber(it.duration) or 0.7
-                        tween(holdFill, dur, { Size = UDim2.new(1, 0, 1, 0) }, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, ui)
-                        local done = false
-                        local endConn
-                        endConn = ui:_connect(UserInputService.InputEnded, function(eInp)
-                            if eInp.UserInputType == Enum.UserInputType.MouseButton1 or eInp.UserInputType == Enum.UserInputType.Touch then
-                                if endConn then ui:_disconnectTracked(endConn); endConn = nil end
-                                if not done and it._holdTok == token then
-                                    it._holdTok = token + 1
-                                    tween(holdFill, 0.12, { Size = UDim2.new(0, 0, 1, 0) }, nil, nil, ui)
-                                end
-                            end
-                        end)
-                        task.delay(dur, function()
-                            if it._holdTok == token and slot.item == it then
-                                done = true
-                                if endConn then ui:_disconnectTracked(endConn); endConn = nil end
-                                holdFill.Size = UDim2.new(0, 0, 1, 0)
-                                stroke.Transparency = 0
-                                tween(stroke, 0.3, { Transparency = 1 }, nil, nil, ui)
-                                safeCall(it.callback)
-                            end
-                        end)
-                    end
-                    return
-                end
-                if it.kind ~= "slider" and it.kind ~= "rangeslider" then return end
-                if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-                    local function applyX(px)
-                        local absPos = sliderTrack.AbsolutePosition.X
-                        local absW = math.max(1, sliderTrack.AbsoluteSize.X)
-                        local alpha = math.clamp((px - absPos) / absW, 0, 1)
-                        local raw = it.min + (it.max - it.min) * alpha
-                        local val = math.floor(raw / it.step + 0.5) * it.step
-                        val = math.clamp(val, it.min, it.max)
-                        if it.kind == "rangeslider" then
-                            local prevMin = type(it.value) == "table" and (it.value[1] or it.min) or it.min
-                            local prevMax = type(it.value) == "table" and (it.value[2] or it.max) or it.max
-                            local curMin, curMax = prevMin, prevMax
-                            if math.abs(val - curMin) <= math.abs(val - curMax) then
-                                curMin = math.min(val, curMax)
-                            else
-                                curMax = math.max(val, curMin)
-                            end
-                            if curMin == prevMin and curMax == prevMax then return end
-                            it.value = { curMin, curMax }
-                            local span = math.max(0.0001, it.max - it.min)
-                            local a1 = math.clamp((curMin - it.min) / span, 0, 1)
-                            local a2 = math.clamp((curMax - it.min) / span, 0, 1)
-                            sliderFill.Position = UDim2.new(a1, 0, 0, 0)
-                            sliderFill.Size = UDim2.new(math.max(0.02, a2 - a1), 0, 1, 0)
-                            valueLbl.Text = tostring(curMin) .. " - " .. tostring(curMax)
-                            if it.flag then ui:_onControlUserChanged(it.flag, it.value) end
-                            safeCall(it.callback, curMin, curMax)
-                        else
-                            if it.value == val then return end
-                            it.value = val
-                            sliderFill.Position = UDim2.new(0, 0, 0.5, 0)
-                            sliderFill.Size = UDim2.new(alpha, 0, 0, 4)
-                            valueLbl.Text = tostring(val)
-                            if it.flag then ui:_onControlUserChanged(it.flag, val) end
-                            safeCall(it.callback, val)
-                        end
-                    end
-                    applyX(inp.Position.X)
-                    local moveConn, endConn
-                    moveConn = ui:_connect(UserInputService.InputChanged, function(mInp)
-                        if not slot.item or slot.item ~= it then
-                            if moveConn then ui:_disconnectTracked(moveConn); moveConn = nil end
-                            if endConn then ui:_disconnectTracked(endConn); endConn = nil end
-                            return
-                        end
-                        if mInp.UserInputType == Enum.UserInputType.MouseMovement or mInp.UserInputType == Enum.UserInputType.Touch then
-                            applyX(mInp.Position.X)
-                        end
-                    end)
-                    endConn = ui:_connect(UserInputService.InputEnded, function(eInp)
-                        if eInp.UserInputType == Enum.UserInputType.MouseButton1 or eInp.UserInputType == Enum.UserInputType.Touch then
-                            if moveConn then ui:_disconnectTracked(moveConn); moveConn = nil end
-                            if endConn then ui:_disconnectTracked(endConn); endConn = nil end
-                        end
-                    end)
-                end
-            end)
-
-            return slot
+            end
+            if h and not h._destroyed and type(h.Destroy) == "function" then
+                pcall(h.Destroy, h)
+            end
+            if slot.wrapper and slot.wrapper.Parent then
+                slot.wrapper:Destroy()
+            end
         end
 
-        local function bindSlot(slot, it)
-            slot.item = nil -- Prevent accidental callbacks during state reset!
-            slot.row.Position = UDim2.new(0, 0, 0, it.yOffset)
-            slot.row.Size = UDim2.new(1, -6, 0, it.height)
-            slot.row.Visible = true
-            slot.stroke.Transparency = 1
-            slot.title.Text = tostring(it.title or "")
-            slot.title.Visible = true
-            slot.row.ImageTransparency = 0
-            slot.toggleOuter.Visible = false
-            slot.valueLbl.Visible = false
-            slot.valueLbl.TextTransparency = 0
-            slot.dropArrow.Visible = false
-            slot.dropArrow.Rotation = 0
-            slot.title.TextSize = 12
-            slot.toggleKnob.Size = UDim2.new(1, -22, 1, -4)
-            slot.sliderTrack.Visible = false
-            slot.sliderFill.Position = UDim2.new(0, 0, 0.5, 0)
-            slot.tbBg.Visible = false
-            slot.sepLine.Visible = false
-            slot.descLbl.Visible = false
-            slot.pillBg.Visible = false
-            slot.pillBg.BackgroundColor3 = ui.Theme.LightContrast
-            slot.colorSwatch.Visible = false
-            slot.stepWrap.Visible = false
-            slot.holdFill.Visible = false
-            slot.holdFill.Size = UDim2.new(0, 0, 1, 0)
+        local function mountSlot(idx, it)
+            local SectionTbl = ctx and ctx.Section
+            local realFn = SectionTbl and SectionTbl[it.methodName]
+            if type(realFn) ~= "function" then return nil end
 
-            if it.kind == "label" then
-                slot.row.ImageTransparency = 1
-                slot.title.Size = UDim2.new(1, -20, 1, 0)
-                slot.title.Position = UDim2.new(0, 10, 0.5, 0)
-                slot.title.TextXAlignment = Enum.TextXAlignment.Left
-            elseif it.kind == "button" then
-                slot.row.ImageTransparency = 0
-                slot.title.Size = UDim2.new(1, -20, 1, 0)
-                slot.title.Position = UDim2.new(0, 10, 0.5, 0)
-                slot.title.TextXAlignment = Enum.TextXAlignment.Center
-            elseif it.kind == "toggle" then
-                slot.row.ImageTransparency = 0
-                slot.title.Size = UDim2.new(1, -72, 1, 0)
-                slot.title.Position = UDim2.new(0, 10, 0.5, 0)
-                slot.title.TextXAlignment = Enum.TextXAlignment.Left
-                slot.toggleOuter.Visible = true
-                local on = it.value == true
-                slot.toggleKnob.Position = on and UDim2.new(1, -20, 0.5, 0) or UDim2.new(0, 2, 0.5, 0)
-                slot.toggleKnob.ImageColor3 = on and ui.Theme.ModernAccent or ui.Theme.TextColor
-            elseif it.kind == "slider" then
-                slot.row.ImageTransparency = 0
-                slot.title.Size = UDim2.new(1, -80, 0, 16)
-                slot.title.Position = UDim2.new(0, 10, 0, 14)
-                slot.title.TextXAlignment = Enum.TextXAlignment.Left
-                slot.valueLbl.Visible = true
-                slot.valueLbl.Position = UDim2.new(1, -10, 0, 14)
-                slot.valueLbl.Text = tostring(it.value)
-                slot.sliderTrack.Visible = true
-                local span = math.max(0.0001, it.max - it.min)
-                local alpha = math.clamp((tonumber(it.value) - it.min) / span, 0, 1)
-                slot.sliderFill.Size = UDim2.new(alpha, 0, 0, 4)
-            elseif it.kind == "textbox" then
-                slot.row.ImageTransparency = 0
-                slot.title.Size = UDim2.new(1, -135, 1, 0)
-                slot.title.Position = UDim2.new(0, 10, 0.5, 0)
-                slot.title.TextXAlignment = Enum.TextXAlignment.Left
-                slot.tbBg.Visible = true
-                slot.tbInput.Text = tostring(it.value or "")
-            elseif it.kind == "dropdown" then
-                slot.title.Size = UDim2.new(1, -140, 1, 0)
-                slot.title.Position = UDim2.new(0, 10, 0.5, 0)
-                slot.title.TextXAlignment = Enum.TextXAlignment.Left
-                slot.valueLbl.Visible = true
-                slot.valueLbl.TextTransparency = 0.2
-                slot.valueLbl.Position = UDim2.new(1, -26, 0.5, 0)
-                slot.valueLbl.Text = tostring(it.value or "Select")
-                slot.dropArrow.Visible = true
-            elseif it.kind == "separator" then
-                slot.row.ImageTransparency = 1
-                slot.title.Visible = false
-                slot.sepLine.Visible = true
-            elseif it.kind == "paragraph" then
-                slot.title.Size = UDim2.new(1, -20, 0, 18)
-                slot.title.Position = UDim2.new(0, 10, 0, 10)
-                slot.title.TextXAlignment = Enum.TextXAlignment.Left
-                slot.descLbl.Visible = true
-                slot.descLbl.Text = tostring(it.desc or it.value or "")
-            elseif it.kind == "stat" then
-                slot.title.Size = UDim2.new(1, -135, 1, 0)
-                slot.title.Position = UDim2.new(0, 10, 0.5, 0)
-                slot.title.TextXAlignment = Enum.TextXAlignment.Left
-                slot.valueLbl.Visible = true
-                slot.valueLbl.Position = UDim2.new(1, -10, 0.5, 0)
-                slot.valueLbl.Text = tostring(it.value or "-")
-            elseif it.kind == "badge" or it.kind == "segmented" or it.kind == "radiogroup" or it.kind == "keybind" then
-                slot.title.Size = UDim2.new(1, -115, 1, 0)
-                slot.title.Position = UDim2.new(0, 10, 0.5, 0)
-                slot.title.TextXAlignment = Enum.TextXAlignment.Left
-                slot.pillBg.Visible = true
-                if it.kind == "badge" then
-                    slot.pillBg.BackgroundColor3 = it.color or SEMANTIC.Info
-                    slot.pillLbl.Text = tostring(it.value or "OK")
-                elseif it.kind == "keybind" then
-                    local kn = typeof(it.value) == "EnumItem" and it.value.Name or tostring(it.value or "None")
-                    slot.pillLbl.Text = kn
-                elseif it.kind == "radiogroup" then
-                    slot.pillLbl.Text = "● " .. tostring(it.value or "")
-                else
-                    slot.pillLbl.Text = tostring(it.value or "")
+            local wrapper = create("Frame", vpFrame, {
+                Name = "VReal_" .. tostring(idx),
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                Position = UDim2.new(0, 0, 0, it.yOffset),
+                Size = UDim2.new(1, -6, 0, it.height),
+                ClipsDescendants = false,
+                ZIndex = 3,
+            })
+
+            -- Proxy section targeting `wrapper` so the 100% REAL Venyx control renders inside!
+            local proxy = setmetatable({
+                container = wrapper,
+                _handles = {},
+                modules = {},
+                page = section.page,
+                title = section.title,
+                _isVirtualized = false,
+                _autoVirtualAllowed = false,
+            }, { __index = SectionTbl })
+
+            local callArgs = {}
+            for a = 1, it.argCount do callArgs[a] = it.args[a] end
+            if type(callArgs[1]) == "table" then
+                local cloned = table.clone(callArgs[1])
+                if it.value ~= nil then
+                    local lk = tostring(it.kind):lower()
+                    if lk == "toggle" then
+                        cloned.default = it.value == true
+                        cloned.toggled = it.value == true
+                    elseif lk == "slider" or lk == "animatedslider" or lk == "numberinput" or lk == "stepper" or lk == "progressbar" then
+                        cloned.default = it.value
+                        cloned.value = it.value
+                    elseif lk == "keybind" then
+                        cloned.key = it.value
+                        cloned.default = it.value
+                    else
+                        cloned.default = it.value
+                    end
                 end
-            elseif it.kind == "colorpicker" then
-                slot.title.Size = UDim2.new(1, -60, 1, 0)
-                slot.title.Position = UDim2.new(0, 10, 0.5, 0)
-                slot.title.TextXAlignment = Enum.TextXAlignment.Left
-                slot.colorSwatch.Visible = true
-                slot.colorSwatch.BackgroundColor3 = typeof(it.value) == "Color3" and it.value or ui.Theme.ModernAccent
-            elseif it.kind == "stepper" then
-                slot.title.Size = UDim2.new(1, -120, 1, 0)
-                slot.title.Position = UDim2.new(0, 10, 0.5, 0)
-                slot.title.TextXAlignment = Enum.TextXAlignment.Left
-                slot.stepWrap.Visible = true
-                slot.stepVal.Text = tostring(it.value or 0)
-            elseif it.kind == "numberinput" then
-                slot.title.Size = UDim2.new(1, -135, 1, 0)
-                slot.title.Position = UDim2.new(0, 10, 0.5, 0)
-                slot.title.TextXAlignment = Enum.TextXAlignment.Left
-                slot.tbBg.Visible = true
-                slot.tbInput.Text = tostring(it.value or 0)
-            elseif it.kind == "rangeslider" then
-                slot.title.Size = UDim2.new(1, -100, 0, 20)
-                slot.title.Position = UDim2.new(0, 10, 0, 12)
-                slot.title.TextXAlignment = Enum.TextXAlignment.Left
-                local rMin = type(it.value) == "table" and (it.value[1] or it.min) or it.min
-                local rMax = type(it.value) == "table" and (it.value[2] or it.max) or it.max
-                slot.valueLbl.Visible = true
-                slot.valueLbl.Position = UDim2.new(1, -10, 0, 12)
-                slot.valueLbl.Text = tostring(rMin) .. " - " .. tostring(rMax)
-                slot.sliderTrack.Visible = true
-                local span = math.max(0.0001, it.max - it.min)
-                local a1 = math.clamp((rMin - it.min) / span, 0, 1)
-                local a2 = math.clamp((rMax - it.min) / span, 0, 1)
-                slot.sliderFill.Position = UDim2.new(a1, 0, 0, 0)
-                slot.sliderFill.Size = UDim2.new(math.max(0.02, a2 - a1), 0, 1, 0)
-            elseif it.kind == "holdbutton" then
-                slot.title.Size = UDim2.new(1, -20, 1, 0)
-                slot.title.Position = UDim2.new(0, 10, 0.5, 0)
-                slot.title.TextXAlignment = Enum.TextXAlignment.Center
-                slot.holdFill.Visible = true
+                local origCb = cloned.callback
+                cloned.callback = function(...)
+                    local v1 = ...
+                    if v1 ~= nil then
+                        it.value = v1
+                        if it.flag and ui._onControlUserChanged then
+                            ui:_onControlUserChanged(it.flag, v1)
+                        end
+                    end
+                    if type(origCb) == "function" then
+                        return origCb(...)
+                    end
+                end
+                callArgs[1] = cloned
             end
-            slot.item = it
+
+            local ok, realHandle = pcall(realFn, proxy, table.unpack(callArgs, 1, it.argCount))
+            if not ok or not realHandle then
+                wrapper:Destroy()
+                if not ok then warn("[Venyx Virtual] Failed to mount " .. tostring(it.methodName) .. ": " .. tostring(realHandle)) end
+                return nil
+            end
+
+            -- Lift wrapper ZIndex when real Dropdown / ColorPicker / SearchDropdown expands
+            local sizeConn
+            local rootInst = realHandle.Instance
+            if rootInst and rootInst:IsA("GuiObject") then
+                if type(callArgs[1]) ~= "table" and type(realHandle._callback) == "function" then
+                    local origCb = realHandle._callback
+                    realHandle._callback = function(...)
+                        local v1 = ...
+                        if v1 ~= nil then
+                            it.value = v1
+                            if it.flag and ui._onControlUserChanged then
+                                ui:_onControlUserChanged(it.flag, v1)
+                            end
+                        end
+                        return origCb(...)
+                    end
+                end
+                sizeConn = rootInst:GetPropertyChangedSignal("Size"):Connect(function()
+                    local hNow = rootInst.Size.Y.Offset
+                    local isExpanded = hNow > (it.height + 6)
+                    wrapper.ZIndex = isExpanded and 30 or 3
+                    if isExpanded then
+                        section._vExpandedIdx = idx
+                    elseif section._vExpandedIdx == idx then
+                        section._vExpandedIdx = nil
+                    end
+                end)
+            end
+
+            if it.flag and it._handle then
+                ui._controls[it.flag] = it._handle
+            end
+
+            local slot = {
+                wrapper = wrapper,
+                handle = realHandle,
+                item = it,
+                sizeConn = sizeConn,
+            }
+            section._vActive[idx] = slot
+            section._vActiveCount += 1
+            return slot
         end
 
         function section:_refreshVirtual()
             self._vUpdateQueued = false
-            if self._destroyed or not self._vViewport or not self._vViewport.Parent then return end
+            if self._destroyed or ui._destroyed then return end
             if self._vCanvasDirty then
                 self._vCanvasDirty = false
-                local contentH = math.max(0, self._vTotalHeight - self._vGap)
-                self._vViewport.CanvasSize = UDim2.new(0, 0, 0, contentH)
+                vpFrame.CanvasSize = UDim2.new(0, 0, 0, math.max(0, self._vTotalHeight))
                 if not self._vExplicitHeight then
-                    local nextH = math.min(self._vMaxViewportHeight, math.max(30, contentH))
+                    local nextH = math.clamp(self._vTotalHeight, 32, self._vMaxViewportHeight)
                     if nextH ~= self._vViewportHeight then
                         self._vViewportHeight = nextH
-                        self._vViewport.Size = UDim2.new(1, 0, 0, nextH)
+                        vpFrame.Size = UDim2.new(1, 0, 0, nextH)
                     end
                 end
             end
             local items = self._vItems
             local count = #items
+            if count == 0 then return end
             local vpH = self._vViewportHeight
-            local scrollY = self._vViewport.CanvasPosition.Y
-            local overscan = (ui._virtualOverscan or 2) * 32
+            local scrollY = vpFrame.CanvasPosition.Y
+            local overscan = (ui._virtualOverscan or 3) * 34
             local minY = math.max(0, scrollY - overscan)
             local maxY = scrollY + vpH + overscan
 
@@ -7623,25 +6989,19 @@ return function(Venyx, ctx)
                 if it.yOffset > maxY then break end
                 needed[i] = true
             end
+            if self._vExpandedIdx and self._vActive[self._vExpandedIdx] then
+                needed[self._vExpandedIdx] = true
+            end
 
-            -- Recycle slots that scrolled out of range
-            for idx, slot in pairs(self._vActive) do
+            for idx in pairs(self._vActive) do
                 if not needed[idx] then
-                    slot.item = nil
-                    slot.row.Visible = false
-                    self._vPool[#self._vPool + 1] = slot
-                    self._vActive[idx] = nil
-                    self._vActiveCount -= 1
+                    unmountSlot(idx)
                 end
             end
 
-            -- Bind needed slots from pool or allocate new row once
             for idx in pairs(needed) do
                 if not self._vActive[idx] then
-                    local slot = table.remove(self._vPool) or createVirtualRow()
-                    self._vActive[idx] = slot
-                    self._vActiveCount += 1
-                    bindSlot(slot, items[idx])
+                    mountSlot(idx, items[idx])
                 end
             end
         end
@@ -7659,38 +7019,30 @@ return function(Venyx, ctx)
             end)
         end
 
-        function section:_addVirtualItem(kind, titleOrOpts, extra)
-            local titleStr, opts = normalizeTitle(titleOrOpts, kind:gsub("^%l", string.upper))
-            if type(extra) == "table" then
-                for k, v in pairs(extra) do
-                    if opts[k] == nil then opts[k] = v end
-                end
-            end
+        function section:_addVirtualItem(methodName, kind, ...)
+            local argCount = select("#", ...)
+            local args = { ... }
+            local first = args[1]
+            local opts = type(first) == "table" and first or {}
+            local titleStr = type(first) == "table" and tostring(first.title or first.name or first.text or kind) or tostring(first or kind)
             local h = tonumber(opts.height) or defaultHeightForKind(kind)
             local y = self._vTotalHeight
             self._vTotalHeight = y + h + self._vGap
 
             local val = opts.default
-            if kind == "toggle" then val = opts.default == true
-            elseif kind == "slider" then val = tonumber(opts.default) or tonumber(opts.min) or 0
-            elseif kind == "textbox" then val = tostring(opts.default or "")
-            elseif kind == "dropdown" or kind == "segmented" or kind == "radiogroup" then
-                local list = opts.list or opts.items or {}
-                local first = list[1]
-                local fv = type(first) == "table" and (first.value ~= nil and first.value or first.title) or first
-                val = opts.default ~= nil and opts.default or fv
-            elseif kind == "rangeslider" then
-                val = { tonumber(opts.defaultMin) or tonumber(opts.min) or 0, tonumber(opts.defaultMax) or tonumber(opts.max) or 100 }
-            elseif kind == "stepper" or kind == "numberinput" then
-                val = tonumber(opts.default) or tonumber(opts.min) or 0
-            elseif kind == "stat" then
-                val = opts.value ~= nil and opts.value or opts.default or "-"
-            elseif kind == "badge" then
-                val = opts.text or opts.default or "OK"
-            elseif kind == "keybind" then
-                val = opts.key or opts.default or Enum.KeyCode.RightControl
-            elseif kind == "colorpicker" then
-                val = typeof(opts.default) == "Color3" and opts.default or ui.Theme.ModernAccent
+            if val == nil then val = opts.toggled end
+            if val == nil then val = opts.value end
+            local lk = tostring(kind):lower()
+            if lk == "toggle" then
+                val = (type(first) == "table" and (opts.default == true or opts.toggled == true)) or (type(first) ~= "table" and args[2] == true)
+            elseif lk == "slider" or lk == "animatedslider" then
+                val = (type(first) == "table" and (tonumber(opts.default or opts.value) or tonumber(opts.min) or 0))
+                    or (tonumber(args[2]) or tonumber(args[3]) or 0)
+            elseif lk == "dropdown" or lk == "searchdropdown" then
+                local lst = (type(first) == "table" and (opts.list or opts.items or opts.options)) or args[2] or {}
+                val = val ~= nil and val or (type(first) ~= "table" and args[3]) or (type(lst) == "table" and lst[1]) or nil
+            elseif lk == "keybind" then
+                val = opts.key or (type(first) ~= "table" and args[2]) or Enum.KeyCode.Unknown
             end
 
             local flag = opts.flag or opts.Flag
@@ -7699,25 +7051,21 @@ return function(Venyx, ctx)
                 ui._pendingConfig[flag] = nil
             end
 
+            local idx = #self._vItems + 1
             local item = {
-                id = #self._vItems + 1,
+                id = idx,
+                methodName = methodName,
                 kind = kind,
                 title = titleStr,
+                args = args,
+                argCount = argCount,
                 value = val,
                 flag = flag,
                 callback = opts.callback or opts.Callback,
-                min = tonumber(opts.min) or 0,
-                max = tonumber(opts.max) or 100,
-                step = tonumber(opts.step) or 1,
-                list = opts.list or opts.items or opts.options or {},
-                desc = opts.desc or opts.description or opts.content or opts.text,
-                duration = tonumber(opts.duration) or 0.7,
-                unit = (type(opts.units) == "table" and opts.units[1]) or opts.unit or "",
-                color = opts.color,
                 height = h,
                 yOffset = y,
             }
-            self._vItems[#self._vItems + 1] = item
+            self._vItems[idx] = item
             self._vCanvasDirty = true
 
             local handle = {
@@ -7728,15 +7076,20 @@ return function(Venyx, ctx)
                 _defaultValue = val,
                 Get = function() return item.value end,
                 Set = function(_, newVal, silent)
-                    if type(newVal) ~= "table" and item.value == newVal then return end
                     item.value = newVal
                     if flag then ui._state[flag] = newVal end
                     local slot = self._vActive[item.id]
-                    if slot then bindSlot(slot, item) end
-                    if not silent then
+                    if slot and slot.handle and not slot.handle._destroyed and type(slot.handle.Set) == "function" then
+                        pcall(slot.handle.Set, slot.handle, newVal, silent)
+                    elseif not silent and type(item.callback) == "function" then
                         safeCall(item.callback, newVal)
-                        if ui._scheduleAutoSave then ui:_scheduleAutoSave() end
                     end
+                    if not silent and ui._scheduleAutoSave then ui:_scheduleAutoSave() end
+                end,
+                Destroy = function(selfH)
+                    selfH._destroyed = true
+                    unmountSlot(item.id)
+                    if flag and ui._controls[flag] == selfH then ui._controls[flag] = nil end
                 end,
             }
             item._handle = handle
@@ -7744,7 +7097,6 @@ return function(Venyx, ctx)
                 ui._controls[flag] = handle
                 ui._state[flag] = val
             else
-                -- [OPT:MEMORY] Avoid polluting ui._controls with thousands of unflagged virtual items
                 ui._controlIndex += 1
             end
             self._handles[#self._handles + 1] = handle
@@ -7752,53 +7104,29 @@ return function(Venyx, ctx)
             return handle
         end
 
-        -- [STAGE 5] Unified table-driven registration for virtualized controls + uppercase Add* aliases.
-        local VIRTUAL_SPECS = {
-            { "Toggle", "toggle", function(t, d, cb) return type(t) == "table" and t or { title = t, default = d, callback = cb } end },
-            { "Button", "button", function(t, cb) return type(t) == "table" and t or { title = t, callback = cb } end },
-            { "Label", "label", function(t) return type(t) == "table" and t or { title = t } end },
-            { "Slider", "slider", function(t, d, mn, mx, cb) return type(t) == "table" and t or { title = t, default = d, min = mn, max = mx, callback = cb } end },
-            { "Textbox", "textbox", function(t, d, cb) return type(t) == "table" and t or { title = t, default = d, callback = cb } end },
-            { "Dropdown", "dropdown", function(t, list, d, cb) return type(t) == "table" and t or { title = t, list = list, default = d, callback = cb } end },
-            { "Separator", "separator", function() return { title = "" } end },
-            { "Paragraph", "paragraph", function(t, desc) return type(t) == "table" and t or { title = t, desc = desc } end },
-            { "Stat", "stat", function(t, v) return type(t) == "table" and t or { title = t, value = v } end },
-            { "Badge", "badge", function(t, text, cb) return type(t) == "table" and t or { title = t, text = text, callback = cb } end },
-            { "RangeSlider", "rangeslider", function(t) return type(t) == "table" and t or { title = tostring(t or "Range") } end },
-            { "SegmentedControl", "segmented", function(t) return type(t) == "table" and t or { title = tostring(t or "Mode") } end },
-            { "Stepper", "stepper", function(t) return type(t) == "table" and t or { title = tostring(t or "Step") } end },
-            { "RadioGroup", "radiogroup", function(t) return type(t) == "table" and t or { title = tostring(t or "Radio") } end },
-            { "NumberInput", "numberinput", function(t) return type(t) == "table" and t or { title = tostring(t or "Number") } end },
-            { "ColorPicker", "colorpicker", function(t, d, cb) return type(t) == "table" and t or { title = t, default = d, callback = cb } end },
-            { "Keybind", "keybind", function(t, k, cb) return type(t) == "table" and t or { title = t, key = k, callback = cb } end },
-            { "HoldButton", "holdbutton", function(t) return type(t) == "table" and t or { title = tostring(t or "Hold Button") } end },
-            { "PlayerPicker", "dropdown", function(t)
-                local opts = type(t) == "table" and t or { title = tostring(t or "Player") }
-                local names = {}
-                for _, p in ipairs(Players:GetPlayers()) do names[#names + 1] = p.Name end
-                if #names == 0 then names[1] = "None" end
-                opts.list = names
-                opts.default = opts.default or names[1]
-                return opts
-            end },
+        local VIRTUAL_METHODS = {
+            "Label", "Paragraph", "Separator", "Button", "Toggle", "MobileSupportToggle",
+            "Textbox", "Keybind", "ColorPicker", "Slider", "AnimatedSlider",
+            "Dropdown", "SearchDropdown", "MultiDropdown", "ProgressBar",
+            "Console", "VirtualList", "RangeSlider", "SegmentedControl",
+            "Stepper", "XYPad", "RadioGroup", "NumberInput", "Stat", "Badge",
+            "PlayerPicker", "HoldButton",
         }
-        for _, spec in ipairs(VIRTUAL_SPECS) do
-            local suffix, kind, buildOpts = spec[1], spec[2], spec[3]
+        for _, suffix in ipairs(VIRTUAL_METHODS) do
+            local mName = "add" .. suffix
             local fn = function(selfRef, ...)
-                return selfRef:_addVirtualItem(kind, buildOpts(...))
+                return selfRef:_addVirtualItem(mName, suffix, ...)
             end
             section["add" .. suffix] = fn
             section["Add" .. suffix] = fn
         end
 
         function section:ClearVirtual()
-            for idx, slot in pairs(self._vActive) do
-                slot.item = nil
-                slot.row.Visible = false
-                self._vPool[#self._vPool + 1] = slot
-                self._vActive[idx] = nil
+            for idx in pairs(self._vActive) do
+                unmountSlot(idx)
             end
             self._vActiveCount = 0
+            self._vExpandedIdx = nil
             if self._handles then
                 for i = #self._handles, 1, -1 do
                     local h = self._handles[i]
