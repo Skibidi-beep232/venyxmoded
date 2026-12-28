@@ -1,4 +1,3 @@
-
 --[[
     Venyx Modded UI Library 3.1.0 - FastBoot & Memory Edition
 
@@ -955,6 +954,20 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
             ui._connections[connection] = nil
         end
         table.clear(self._connections)
+    end
+
+    function handle:OnChange(fn)
+        if type(fn) ~= "function" then return self end
+        local prev = self._callback
+        if type(prev) == "function" then
+            self._callback = function(...)
+                prev(...)
+                return fn(...)
+            end
+        else
+            self._callback = fn
+        end
+        return self
     end
 
     function handle:AddCleanup(item)
@@ -2259,7 +2272,7 @@ function Page:addSection(titleOrOptions)
             warn("[Venyx] virtual.lua module not loaded; falling back to standard controls.")
             return
         end
-        return Venyx._installVirtual(section, ui, content, outer, title)
+        return Venyx._installVirtual(section, self.library, content, outer, title, options)
     end
 
     if forceVirtual then
@@ -2268,9 +2281,54 @@ function Page:addSection(titleOrOptions)
         section._enableVirtualized = enableVirtualizedMode
     end
 
+    -- [AUTO-CULLING > 30] Automatically hide off-screen REAL UI controls without touching VRow.
+    -- Keeps 100% original UI (Dropdown, ColorPicker, HoldButton...) intact while reducing draw calls.
+    local CULL_THRESHOLD = 30
+    local CULL_OVERSCAN = 180
+    local cullQueued = false
+    local function refreshRealCulling()
+        cullQueued = false
+        if section._destroyed or section._isVirtualized or section._collapsed then return end
+        local handles = section._handles
+        if not handles or #handles <= CULL_THRESHOLD then return end
+        local scroll = self.container
+        if not scroll or not scroll:IsA("ScrollingFrame") or not scroll.Visible then return end
+        local viewTop = scroll.AbsolutePosition.Y - CULL_OVERSCAN
+        local viewBottom = scroll.AbsolutePosition.Y + scroll.AbsoluteSize.Y + CULL_OVERSCAN
+        for i = 1, #handles do
+            local h = handles[i]
+            local inst = h and h.Instance
+            if inst and inst.Parent then
+                if h._searchHidden then
+                    if inst.Visible then inst.Visible = false end
+                else
+                    local y = inst.AbsolutePosition.Y
+                    local bottom = y + inst.AbsoluteSize.Y
+                    local inView = (bottom >= viewTop) and (y <= viewBottom)
+                    if inst.Visible ~= inView then inst.Visible = inView end
+                end
+            end
+        end
+    end
+    local function queueRealCulling()
+        if cullQueued or section._destroyed or section._isVirtualized then return end
+        if not section._handles or #section._handles <= CULL_THRESHOLD then return end
+        cullQueued = true
+        task.defer(refreshRealCulling)
+    end
+    section._refreshRealCulling = refreshRealCulling
+    section._queueRealCulling = queueRealCulling
+    if self.container and self.container:IsA("ScrollingFrame") then
+        self.library:_connect(self.container:GetPropertyChangedSignal("CanvasPosition"), queueRealCulling)
+        self.library:_connect(self.container:GetPropertyChangedSignal("AbsoluteSize"), queueRealCulling)
+    end
+
     section:Resize()
     self.library:_connect(layout:GetPropertyChangedSignal("AbsoluteContentSize"), function()
-        if not section._destroyed then section:Resize() end
+        if not section._destroyed then
+            section:Resize()
+            queueRealCulling()
+        end
     end)
     return section
 end
@@ -3180,7 +3238,7 @@ function Section:_addDropdown(titleOrOptions, list, defaultValue, callback, mult
     local generation = 0
     local optionConnections = {}
     local visibleOptionCount = 0
-    local handle = self:_makeHandle(title, row, multiple and "Table" or "String", options)
+    local handle = self:_makeHandle(title, row, multiple and "Table" or "String", type(titleOrOptions) == "table" and titleOrOptions or nil)
     handle._callback = onChanged
 
     local function selectedArray()
@@ -4295,5 +4353,38 @@ function Venyx._applyGuards()
     guardTableAddMethods(Section, "Section")
     guardTableAddMethods(Page, "Page")
 end
+
+-- [FRIENDLY API] Short, intuitive aliases & callable constructor (100% backward compatible).
+setmetatable(Venyx, {
+    __call = function(_, options)
+        return Venyx.new(options)
+    end,
+})
+
+UI.Tab = UI.addPage
+UI.Toggle = function(self, ...) return self:toggle(...) end
+UI.Save = function(self, ...) return self:SaveConfig(...) end
+UI.Load = function(self, ...) return self:LoadConfig(...) end
+UI.Errors = function(self) return self:GetErrors() end
+
+Page.Section = Page.addSection
+function Page:Lazy(fn)
+    if type(self.setLazyBuilder) == "function" then
+        return self:setLazyBuilder(fn)
+    end
+    return self
+end
+
+Section.Button = function(self, ...) return self:addButton(...) end
+Section.Toggle = function(self, ...) return self:addToggle(...) end
+Section.Slider = function(self, ...) return self:addSlider(...) end
+Section.Dropdown = function(self, ...) return self:addDropdown(...) end
+Section.Input = function(self, ...) return self:addTextbox(...) end
+Section.Color = function(self, ...) return self:addColorPicker(...) end
+Section.Keybind = function(self, ...) return self:addKeybind(...) end
+Section.Label = function(self, ...) return self:addLabel(...) end
+Section.Paragraph = function(self, ...) return self:addParagraph(...) end
+Section.Divider = function(self, ...) return self:addSeparator(...) end
+Section.Player = function(self, ...) return self:addPlayerPicker(...) end
 
 return Venyx
