@@ -1,3 +1,4 @@
+
 -- Venyx Modded (Single-File Merged Build)
 -- Merged from latest: core.lua + service.lua + virtual.lua + extra.lua
 -- Fixed: virtual dropdown popup UIScale math + diagnostic warnings.
@@ -875,8 +876,18 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
     ui._controlIndex = ui._controlIndex + 1
     local clean = tostring(title or "Control"):gsub("[^%w_%-]", "_")
     local hasExplicit = type(explicitFlag) == "string" and explicitFlag ~= ""
-    local key = hasExplicit and explicitFlag or (clean .. "_" .. tostring(ui._controlIndex))
-    if ui._controls[key] and not hasExplicit then key = key .. "_" .. tostring(ui._controlIndex) end
+    local key
+    if hasExplicit then
+        key = explicitFlag
+    else
+        local pName = tostring(section.page and section.page.title or "Page"):gsub("[^%w_%-]", "_")
+        local sName = tostring(section.title or "Section"):gsub("[^%w_%-]", "_")
+        section._keyCounts = section._keyCounts or {}
+        local base = pName .. "::" .. sName .. "::" .. clean
+        local n = (section._keyCounts[base] or 0) + 1
+        section._keyCounts[base] = n
+        key = n == 1 and base or (base .. "_" .. tostring(n))
+    end
     local handle = {
         Instance = root,
         Options = {},
@@ -1034,7 +1045,7 @@ local function makeHandle(section, title, root, valueType, explicitFlag)
             self._gearDrawer = nil
         end
         self:_disconnect()
-        ui._controls[self.ConfigKey] = nil
+        if ui._controls[self.ConfigKey] == self then ui._controls[self.ConfigKey] = nil end
         for index = #self._section._handles, 1, -1 do
             if self._section._handles[index] == self then
                 table.remove(self._section._handles, index)
@@ -2462,6 +2473,7 @@ function Section:addButton(titleOrOptions, callback)
     handle._callback = callback
     handle._titleLabel = label
     handle._iconExplicit = iconExplicit
+    if options.cooldown ~= nil then handle.Options.cooldown = tonumber(options.cooldown) or 0 end
     if buttonIconValue ~= nil then ui:_setButtonIcon(handle, buttonIconValue) end
     local debounce = false
 
@@ -2676,10 +2688,14 @@ function Section:addMobileSupportToggle(titleOrOptions, defaultValue, callback)
 
     if defaultValue == nil then defaultValue = ui._mobileEnabled == true end
 
-    local handle = self:addToggle(title, defaultValue, function(enabled)
+    options.title = title
+    options.default = defaultValue
+    options.toggled = defaultValue
+    options.callback = function(enabled)
         ui:EnableMobileSupport(enabled)
         safeCall(callback, enabled)
-    end)
+    end
+    local handle = self:addToggle(options)
 
     ui:EnableMobileSupport(defaultValue == true)
     return handle
@@ -3581,45 +3597,87 @@ function Section:_resolveModule(moduleOrInfo)
     return self:getModule(moduleOrInfo)
 end
 
-function Section:updateButton(moduleOrInfo)
+function Section:updateButton(moduleOrInfo, newOpts, ...)
     local handle = self:_resolveModule(moduleOrInfo)
-    if handle.Update then handle:Update(handle.Options) end
+    if handle and handle.Update then
+        if newOpts ~= nil then
+            handle:Update(newOpts, ...)
+        else
+            handle:Update(handle.Options)
+        end
+    end
     return handle
 end
 
-function Section:updateToggle(moduleOrInfo)
+function Section:updateToggle(moduleOrInfo, newOpts, ...)
     local handle = self:_resolveModule(moduleOrInfo)
-    if handle.Update then handle:Update(handle.Options) end
+    if handle and handle.Update then
+        if newOpts ~= nil then
+            handle:Update(newOpts, ...)
+        else
+            handle:Update(handle.Options)
+        end
+    end
     return handle
 end
 
-function Section:updateTextbox(moduleOrInfo)
+function Section:updateTextbox(moduleOrInfo, newOpts, ...)
     local handle = self:_resolveModule(moduleOrInfo)
-    if handle.Update then handle:Update(handle.Options) end
+    if handle and handle.Update then
+        if newOpts ~= nil then
+            handle:Update(newOpts, ...)
+        else
+            handle:Update(handle.Options)
+        end
+    end
     return handle
 end
 
-function Section:updateKeybind(moduleOrInfo)
+function Section:updateKeybind(moduleOrInfo, newOpts, ...)
     local handle = self:_resolveModule(moduleOrInfo)
-    if handle.Update then handle:Update(handle.Options) end
+    if handle and handle.Update then
+        if newOpts ~= nil then
+            handle:Update(newOpts, ...)
+        else
+            handle:Update(handle.Options)
+        end
+    end
     return handle
 end
 
-function Section:updateColorPicker(moduleOrInfo)
+function Section:updateColorPicker(moduleOrInfo, newOpts, ...)
     local handle = self:_resolveModule(moduleOrInfo)
-    if handle.Update then handle:Update(handle.Options) end
+    if handle and handle.Update then
+        if newOpts ~= nil then
+            handle:Update(newOpts, ...)
+        else
+            handle:Update(handle.Options)
+        end
+    end
     return handle
 end
 
-function Section:updateSlider(moduleOrInfo)
+function Section:updateSlider(moduleOrInfo, newOpts, ...)
     local handle = self:_resolveModule(moduleOrInfo)
-    if handle.Update then handle:Update(handle.Options) end
+    if handle and handle.Update then
+        if newOpts ~= nil then
+            handle:Update(newOpts, ...)
+        else
+            handle:Update(handle.Options)
+        end
+    end
     return handle
 end
 
-function Section:updateDropdown(moduleOrInfo)
+function Section:updateDropdown(moduleOrInfo, newOpts, ...)
     local handle = self:_resolveModule(moduleOrInfo)
-    if handle.Update then handle:Update(handle.Options) end
+    if handle and handle.Update then
+        if newOpts ~= nil then
+            handle:Update(newOpts, ...)
+        else
+            handle:Update(handle.Options)
+        end
+    end
     return handle
 end
 
@@ -4218,7 +4276,7 @@ function Venyx.new(options)
     if options.loadingScreen then
         local lsOpts = type(options.loadingScreen) == "table" and options.loadingScreen or {}
         if self._main then self._main.Visible = false end
-        self:ShowLoadingScreen(lsOpts)
+        self._loadingScreenHandle = self:ShowLoadingScreen(lsOpts)
     end
     return self
 end
@@ -4348,6 +4406,7 @@ Venyx._ctx = {
         ASSET_LRU_ORDER = ASSET_LRU_ORDER,
         ASSET_CACHE_HITS = ASSET_CACHE_HITS,
         ASSET_CACHE_MISSES = ASSET_CACHE_MISSES,
+        getAssetStats = function() return ASSET_CACHE_HITS, ASSET_CACHE_MISSES end,
         resolveAssetAsync = resolveAssetAsync,
 }
 
@@ -4674,6 +4733,7 @@ function UI:Confirm(title, message, callback)
     self._overlays = self._overlays or {}
     local overlay = create("Frame", self._gui, {
         Name = "VenyxConfirmOverlay",
+        Active = true,
         BackgroundColor3 = Color3.new(0, 0, 0),
         BackgroundTransparency = 1,
         BorderSizePixel = 0,
@@ -4779,8 +4839,16 @@ local function restoreSerializable(value)
     if type(value) ~= "table" then return value end
     if value.__venyxType == "Color3" then
         return Color3.new(value.r or 1, value.g or 1, value.b or 1)
-    elseif value.__venyxType == "EnumItem" and value.enum == "Enum.KeyCode" and Enum.KeyCode[value.name] then
-        return Enum.KeyCode[value.name]
+    elseif value.__venyxType == "EnumItem" and type(value.name) == "string" then
+        local enumKind = tostring(value.enum or "")
+        if enumKind == "KeyCode" or enumKind == "Enum.KeyCode" then
+            local ok, item = pcall(function() return Enum.KeyCode[value.name] end)
+            if ok and item then return item end
+        elseif enumKind == "UserInputType" or enumKind == "Enum.UserInputType" then
+            local ok, item = pcall(function() return Enum.UserInputType[value.name] end)
+            if ok and item then return item end
+        end
+        return nil
     end
     local copy = {}
     for key, item in pairs(value) do copy[key] = restoreSerializable(item) end
@@ -4792,6 +4860,20 @@ function UI:_scheduleAutoSave()
     if not self._autoSave or self._destroyed or self._importingConfig then return end
     local _, cfgPath = self:GetConfigPath(self._configFileName or "VenyxConfig", self._configFolder)
     self:SaveConfigDebounced(cfgPath, 0.4)
+end
+
+-- [A3/A4] Single unified path when user changes any control value (updates _state, notifies listeners, schedules autoSave).
+function UI:_onControlUserChanged(key, value)
+    if self._destroyed or self._importingConfig then return end
+    local k = tostring(key or "")
+    if k ~= "" then
+        self._state[k] = value
+        local listeners = self._stateListeners[k]
+        if listeners then
+            for cb in pairs(listeners) do safeFire(cb, value) end
+        end
+    end
+    self:_scheduleAutoSave()
 end
 
 function UI:SetState(flag, value, silent)
@@ -4845,6 +4927,16 @@ function UI:OnStateChanged(flag, callback)
     end
 end
 
+local NON_CONFIG_TYPES = {
+    Label = true, Paragraph = true, Separator = true, Button = true,
+    Stat = true, Badge = true, Console = true, VirtualList = true, HoldButton = true,
+}
+local function isConfigurableHandle(handle)
+    return handle and not handle._destroyed
+        and not handle._isSettingsControl
+        and not NON_CONFIG_TYPES[handle._type]
+end
+
 function UI:ExportConfig()
     local output = { Library = "VenyxModded", Version = self.Version or Venyx.Version, Controls = {}, Sections = {}, PinnedTabs = {}, PinnedControls = {} }
     for _, p in ipairs(self.pages) do
@@ -4869,7 +4961,7 @@ function UI:ExportConfig()
         output.Controls[key] = serializable(value)
     end
     for key, handle in pairs(self._controls) do
-        if handle and not handle._destroyed and type(handle.Get) == "function" then
+        if isConfigurableHandle(handle) and type(handle.Get) == "function" then
             local ok, value = pcall(function() return handle:Get() end)
             if ok then output.Controls[key] = serializable(value) end
         end
@@ -4884,25 +4976,35 @@ function UI:ImportConfig(config)
     local prevImporting = self._importingConfig
     self._importingConfig = true
     local count = 0
-    for key, value in pairs(config.Controls) do
-        local restored = restoreSerializable(value)
-        local handle = self._controls[key]
-        if handle and not handle._destroyed and type(handle.Set) == "function" then
-            local defVal = handle._defaultValue
-            local typeOk = (defVal == nil) or (type(defVal) == "table") or (typeof(restored) == typeof(defVal))
-            if typeOk then
-                local ok = pcall(function() handle:Set(restored, true) end)
-                if ok then
+    local okImport, errImport = pcall(function()
+        for key, value in pairs(config.Controls) do
+            local restored = restoreSerializable(value)
+            if restored ~= nil or value == nil then
+                local handle = self._controls[key]
+                if handle then
+                    if isConfigurableHandle(handle) and type(handle.Set) == "function" then
+                        local defVal = handle._defaultValue
+                        local typeOk = (defVal == nil) or (type(defVal) == "table") or (typeof(restored) == typeof(defVal))
+                        if typeOk then
+                            local ok = pcall(function() handle:Set(restored, false) end)
+                            if ok then
+                                self._state[key] = restored
+                                self._pendingConfig[key] = nil
+                                count = count + 1
+                            end
+                        end
+                    end
+                else
+                    -- [OPT:SCALE] Queue unloaded lazy-tab flags in _pendingConfig & _state.
+                    self._pendingConfig[key] = restored
                     self._state[key] = restored
-                    self._pendingConfig[key] = nil
-                    count = count + 1
                 end
             end
-        else
-            -- [OPT:SCALE] Queue unloaded lazy-tab flags in _pendingConfig & _state.
-            self._pendingConfig[key] = restored
-            self._state[key] = restored
         end
+    end)
+    if not okImport then
+        self._importingConfig = prevImporting
+        return false, tostring(errImport)
     end
     if type(config.Sections) == "table" then
         for _, page in ipairs(self.pages) do
@@ -4943,7 +5045,12 @@ function UI:SaveConfig(fileName, force)
     end)
     if not okEncode then return false, tostring(encoded) end
     if not force and encoded == self._lastSavedJson then return true, "unchanged" end
-    local targetPath = tostring(fileName or "VenyxConfig.json")
+    local targetPath = fileName
+    if targetPath == nil or targetPath == "" then
+        local _, cfgPath = self:GetConfigPath(self._configFileName or "VenyxConfig", self._configFolder)
+        targetPath = cfgPath
+    end
+    targetPath = tostring(targetPath)
     if type(makefolder) == "function" then
         local normalized = targetPath:gsub("\\", "/")
         local folderPath = normalized:match("^(.*)/[^/]+$")
@@ -4981,7 +5088,12 @@ end
 function UI:LoadConfig(fileName)
     local reader = readfile
     if type(reader) ~= "function" then return false, "readfile is not available in this environment" end
-    local okRead, content = pcall(reader, tostring(fileName or "VenyxConfig.json"))
+    local targetPath = fileName
+    if targetPath == nil or targetPath == "" then
+        local _, cfgPath = self:GetConfigPath(self._configFileName or "VenyxConfig", self._configFolder)
+        targetPath = cfgPath
+    end
+    local okRead, content = pcall(reader, tostring(targetPath))
     if not okRead then return false, tostring(content) end
     local okDecode, config = pcall(function() return HttpService:JSONDecode(content) end)
     if not okDecode then return false, tostring(config) end
@@ -4991,6 +5103,18 @@ end
 function UI:Destroy()
     if self._destroyed then return end
     self._destroyed = true
+    if self._controls then
+        local snapshot = {}
+        for _, handle in pairs(self._controls) do
+            snapshot[#snapshot + 1] = handle
+        end
+        for i = 1, #snapshot do
+            local h = snapshot[i]
+            if h and not h._destroyed and type(h.Destroy) == "function" then
+                pcall(h.Destroy, h)
+            end
+        end
+    end
     if self._activeNotification then
         pcall(self._activeNotification)
         self._activeNotification = nil
@@ -5880,6 +6004,7 @@ function UI:Popup(options)
     })
     local card = create("ImageLabel", backdrop, {
         Name = "Card",
+        Active = true,
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
         Size = UDim2.new(0, 340, 0, 220),
@@ -6004,8 +6129,8 @@ function UI:Popup(options)
         end)
     end
     if dismissable then
-        backdrop.Activated:Connect(close)
-        escConn = UserInputService.InputBegan:Connect(function(inp)
+        self:_connect(backdrop.Activated, close)
+        escConn = self:_connect(UserInputService.InputBegan, function(inp)
             if inp.UserInputType == Enum.UserInputType.Keyboard and inp.KeyCode == Enum.KeyCode.Escape then
                 close()
             end
@@ -6574,13 +6699,11 @@ Section.AddToggle = Section.addToggle
 Section.AddMobileSupportToggle = Section.addMobileSupportToggle
 Section.AddTextbox = Section.addTextbox
 Section.AddKeybind = Section.addKeybind
-Section.AddColorPicker = Section.addColorPicker
 Section.AddSlider = Section.addSlider
 Section.AddAnimatedSlider = Section.addAnimatedSlider
 Section.AddDropdown = Section.addDropdown
 Section.AddSearchDropdown = Section.addSearchDropdown
 Section.AddMultiDropdown = Section.addMultiDropdown
-Section.AddProgressBar = Section.addProgressBar
 Section.AddRadioGroup = Section.addRadioGroup
 Section.AddNumberInput = Section.addNumberInput
 Section.AddStat = Section.addStat
@@ -6989,7 +7112,7 @@ return function(Venyx, ctx)
                         Position = on and UDim2.new(1, -20, 0.5, 0) or UDim2.new(0, 2, 0.5, 0),
                         ImageColor3 = on and ui.Theme.ModernAccent or ui.Theme.TextColor,
                     }, nil, nil, ui)
-                    if it.flag then ui:SetState(it.flag, it.value, true) end
+                    if it.flag then ui:_onControlUserChanged(it.flag, it.value) end
                     safeCall(it.callback, it.value)
                 elseif it.kind == "button" then
                     stroke.Transparency = 0
@@ -7079,14 +7202,19 @@ return function(Venyx, ctx)
                             ZIndex = 122,
                         })
                         create("UICorner", ob, { CornerRadius = UDim.new(0, 4) })
-                        ui:_connect(ob.Activated, function()
+                        local optConn
+                        optConn = ui:_connect(ob.Activated, function()
                             it.value = ov
                             if slot.item == it then
                                 valueLbl.Text = ot
                             end
                             if pop and pop.Parent then pop:Destroy() end
-                            if it.flag then ui:SetState(it.flag, it.value, true) end
+                            if optConn then ui:_disconnectTracked(optConn); optConn = nil end
+                            if it.flag then ui:_onControlUserChanged(it.flag, it.value) end
                             safeCall(it.callback, it.value)
+                        end)
+                        pop.Destroying:Once(function()
+                            if optConn then ui:_disconnectTracked(optConn); optConn = nil end
                         end)
                     end
                     local scrollClose
@@ -7110,7 +7238,7 @@ return function(Venyx, ctx)
                         local nextTxt = type(nextOpt) == "table" and tostring(nextOpt.title or nextVal) or tostring(nextVal)
                         it.value = nextVal
                         pillLbl.Text = (it.kind == "radiogroup" and "● " or "") .. nextTxt
-                        if it.flag then ui:SetState(it.flag, it.value, true) end
+                        if it.flag then ui:_onControlUserChanged(it.flag, it.value) end
                         safeCall(it.callback, it.value)
                     end
                 elseif it.kind == "badge" then
@@ -7125,13 +7253,13 @@ return function(Venyx, ctx)
                     it.value = st.text
                     pillLbl.Text = st.text
                     pillBg.BackgroundColor3 = st.color
-                    if it.flag then ui:SetState(it.flag, it.value, true) end
+                    if it.flag then ui:_onControlUserChanged(it.flag, it.value) end
                     safeCall(it.callback, it.value)
                 elseif it.kind == "colorpicker" then
                     it._cIdx = ((it._cIdx or 0) % #COLOR_CYCLE) + 1
                     it.value = COLOR_CYCLE[it._cIdx]
                     colorSwatch.BackgroundColor3 = it.value
-                    if it.flag then ui:SetState(it.flag, it.value, true) end
+                    if it.flag then ui:_onControlUserChanged(it.flag, it.value) end
                     safeCall(it.callback, it.value)
                 elseif it.kind == "keybind" then
                     pillLbl.Text = "..."
@@ -7142,7 +7270,7 @@ return function(Venyx, ctx)
                             if kConn then ui:_disconnectTracked(kConn); kConn = nil end
                             it.value = inp.KeyCode
                             if slot.item == it then pillLbl.Text = inp.KeyCode.Name end
-                            if it.flag then ui:SetState(it.flag, it.value, true) end
+                            if it.flag then ui:_onControlUserChanged(it.flag, it.value) end
                             safeCall(it.callback, it.value)
                         end
                     end)
@@ -7177,7 +7305,7 @@ return function(Venyx, ctx)
                 if it.kind == "textbox" then
                     if it.value ~= tbInput.Text then
                         it.value = tbInput.Text
-                        if it.flag then ui:SetState(it.flag, it.value, true) end
+                        if it.flag then ui:_onControlUserChanged(it.flag, it.value) end
                         safeCall(it.callback, it.value)
                     end
                 elseif it.kind == "numberinput" then
@@ -7255,7 +7383,7 @@ return function(Venyx, ctx)
                             sliderFill.Position = UDim2.new(a1, 0, 0, 0)
                             sliderFill.Size = UDim2.new(math.max(0.02, a2 - a1), 0, 1, 0)
                             valueLbl.Text = tostring(curMin) .. " - " .. tostring(curMax)
-                            if it.flag then ui:SetState(it.flag, it.value, true) end
+                            if it.flag then ui:_onControlUserChanged(it.flag, it.value) end
                             safeCall(it.callback, curMin, curMax)
                         else
                             if it.value == val then return end
@@ -7263,7 +7391,7 @@ return function(Venyx, ctx)
                             sliderFill.Position = UDim2.new(0, 0, 0, 0)
                             sliderFill.Size = UDim2.new(alpha, 0, 1, 0)
                             valueLbl.Text = tostring(val)
-                            if it.flag then ui:SetState(it.flag, val, true) end
+                            if it.flag then ui:_onControlUserChanged(it.flag, val) end
                             safeCall(it.callback, val)
                         end
                     end
@@ -7333,7 +7461,7 @@ return function(Venyx, ctx)
                 slot.title.TextXAlignment = Enum.TextXAlignment.Left
                 slot.toggleOuter.Visible = true
                 local on = it.value == true
-                slot.toggleKnob.Position = on and UDim2.new(1, -18, 0.5, 0) or UDim2.new(0, 2, 0.5, 0)
+                slot.toggleKnob.Position = on and UDim2.new(1, -20, 0.5, 0) or UDim2.new(0, 2, 0.5, 0)
                 slot.toggleKnob.ImageColor3 = on and ui.Theme.ModernAccent or ui.Theme.TextColor
             elseif it.kind == "slider" then
                 slot.row.ImageTransparency = 0
@@ -7644,6 +7772,16 @@ return function(Venyx, ctx)
                 self._vActive[idx] = nil
             end
             self._vActiveCount = 0
+            if self._handles then
+                for i = #self._handles, 1, -1 do
+                    local h = self._handles[i]
+                    if h and h.ConfigKey and ui._controls[h.ConfigKey] == h then
+                        ui._controls[h.ConfigKey] = nil
+                    end
+                    if h then h._destroyed = true end
+                    self._handles[i] = nil
+                end
+            end
             table.clear(self._vItems)
             self._vTotalHeight = 0
             vpFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
@@ -8111,6 +8249,8 @@ function Section:addColorPicker(titleOrOptions, defaultColor, callback)
 end
 
 
+Section.AddColorPicker = Section.addColorPicker
+
 function Section:addConsole(titleOrOptions)
     local title, options = normalizeTitle(titleOrOptions, "Console")
     local maxLines = math.max(10, math.floor(tonumber(options.maxLines) or 200))
@@ -8335,6 +8475,8 @@ function Section:addProgressBar(titleOrOptions, initialValue, callback)
 end
 
 -- [OPT:UX] Dual-Thumb Range Slider (Classic Venyx track + active span highlight)
+Section.AddProgressBar = Section.addProgressBar
+
 function Section:addRangeSlider(titleOrOptions, defaultMin, defaultMax, minValue, maxValue, callback)
     local title, options = normalizeTitle(titleOrOptions, "Range")
     if type(titleOrOptions) ~= "table" then
