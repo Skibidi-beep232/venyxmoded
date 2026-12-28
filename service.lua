@@ -1261,6 +1261,7 @@ function UI:FilterCurrentPage(query)
                             h._searchLower = tostring(rawHTitle):lower()
                         end
                         local match = (#tokens == 0) or secMatch or matchesAll(h._searchLower)
+                        h._searchHidden = (#tokens > 0) and not match
                         local nextVis = match and not sec._collapsed
                         if h.Instance.Visible ~= nextVis then h.Instance.Visible = nextVis end
                         if match then
